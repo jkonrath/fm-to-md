@@ -7,8 +7,9 @@ Read this file before making changes, and keep it current as you work.
 
 Proof of concept, Phase 1 (format exploration). The CLI, style-mapping config,
 Markdown renderer and test suite exist. The binary reader recognises file
-signatures only; text extraction is not implemented yet because no sample
-files have been examined. The plan, constraints and phases come from Jon's
+signatures only. Format exploration has started on one FrameMaker 12 sample
+(see FORMAT_NOTES.md); text extraction is not in the converter yet because
+reading order is not decoded. The plan, constraints and phases come from Jon's
 handoff doc ("FrameMaker to Markdown Converter: Handoff").
 
 ## Purpose
@@ -61,8 +62,9 @@ supplying the tag → Markdown mapping. Details and rationale:
   - `fm2md/`: the converter package (shipped).
   - `tools/`: format exploration scripts (`fmexplore.py`), not shipped.
   - `tests/`: unittest suite.
-  - `samples/`: local sample `.fm`/`.book`/PDF files, git-ignored because
-    they may be proprietary.
+  - `samples/`: local sample `.fm`/`.book`/PDF files, git-ignored.
+    **Jon's rule: never commit sample files**, and never copy their content
+    (text, excerpts) into tests, fixtures or docs. Tests use synthetic bytes.
 
 ## Tools and dependencies
 
@@ -72,7 +74,7 @@ supplying the tag → Markdown mapping. Details and rationale:
   there is no lockfile because there is nothing to lock.
 - **Run:** `python3 -m fm2md info|tags|convert …`, or `pip install .` then
   `fm2md …`.
-- **Explore:** `python3 tools/fmexplore.py hexdump|strings|diff|find|common …`
+- **Explore:** `python3 tools/fmexplore.py hexdump|strings|diff|find|common|lines …`
   (see FORMAT_NOTES.md).
 - **Test:** `python3 -m unittest discover -s tests -t .`
 - No linter or formatter is configured yet.
@@ -106,6 +108,10 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
 ## Change log
 
+- **2026-11-14:** Explored the first FrameMaker 12 sample. Recorded the file
+  layout, UTF-8 text, length-prefixed strings and the per-line text record
+  (`40 01 02 flags len text`) in FORMAT_NOTES.md. Added `fmexplore.py lines`.
+  Reading order and tag references are still unknown.
 - **2026-11-14:** Started the converter from Jon's handoff doc: CLI
   (`convert`, `tags`, `info`), signature detection, IR, JSON/TOML style
   mapping, plain Markdown renderer, `tools/fmexplore.py`, unittest suite,

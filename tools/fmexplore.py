@@ -8,6 +8,7 @@ Standard library only. These are research tools, not part of the converter.
     fmexplore.py diff FILE_A FILE_B [--context N]
     fmexplore.py find FILE TEXT          # find ASCII/UTF-16/UTF-16BE occurrences
     fmexplore.py common FILE...          # strings present in every file
+    fmexplore.py lines FILE [--cells]    # FM12 text-line records (see FORMAT_NOTES.md)
 
 Offsets are printed in hex. Numbers on the command line accept 0x prefixes.
 """
@@ -82,6 +83,44 @@ def find_text(data: bytes, text: str) -> list[tuple[int, str]]:
     return sorted(hits)
 
 
+# A text line record, as seen in FrameMaker 12 samples (see FORMAT_NOTES.md):
+#   40 01 02 <flags> <length> <length bytes of UTF-8 text with inline escapes>
+LINE_RE = re.compile(rb"\x40\x01\x02(.)(.)", re.S)
+LINE_PARA_START = 0x20
+LINE_PARA_END = 0x40
+LINE_IN_CELL = 0x04
+
+
+def text_lines(data: bytes, include_cells: bool = False) -> list[tuple[int, int, bytes]]:
+    """(offset, flags, raw text) for each candidate text-line record."""
+    out = []
+    for m in LINE_RE.finditer(data):
+        flags, length = m.group(1)[0], m.group(2)[0]
+        if flags & LINE_IN_CELL and not include_cells:
+            continue
+        out.append((m.start(), flags, data[m.end() : m.end() + length]))
+    return out
+
+
+def show_escapes(raw: bytes) -> str:
+    """Decode line text, showing inline escapes (ESC len payload ESC) as {1b:70 18}."""
+    out = bytearray()
+    i = 0
+    while i < len(raw):
+        b = raw[i]
+        if b in (0x1B, 0x1C) and i + 1 < len(raw):
+            n = raw[i + 1]
+            end = i + 2 + n
+            if end < len(raw) and raw[end] == b:
+                out += ("{%02x:%s}" % (b, raw[i + 2 : end].hex(" "))).encode()
+                i = end + 1
+                continue
+        out.append(b)
+        i += 1
+    text = out.decode("utf-8", "backslashreplace")
+    return text.replace("\n", "\u00b6").replace("\t", "\u2192").replace("\x11", "\u21e5")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -104,6 +143,9 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("common")
     c.add_argument("files", nargs="+")
     c.add_argument("--min", type=int, default=4)
+    ln = sub.add_parser("lines")
+    ln.add_argument("file")
+    ln.add_argument("--cells", action="store_true", help="include table-cell lines")
     args = p.parse_args(argv)
 
     if args.cmd == "hexdump":
@@ -132,8 +174,15 @@ def main(argv: list[str] | None = None) -> int:
         sets = [{t for _, t in ascii_strings(Path(fn).read_bytes(), args.min)} for fn in args.files]
         for t in sorted(set.intersection(*sets)):
             print(t)
+    elif args.cmd == "lines":
+        for off, flags, raw in text_lines(Path(args.file).read_bytes(), args.cells):
+            mark = ("[" if flags & LINE_PARA_START else " ") + ("]" if flags & LINE_PARA_END else " ")
+            print(f"{off:08x} {flags:02x} {mark} {show_escapes(raw)}")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except BrokenPipeError:  # e.g. piped into head
+        sys.exit(0)

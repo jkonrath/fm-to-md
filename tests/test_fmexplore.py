@@ -22,6 +22,17 @@ class ExploreTests(unittest.TestCase):
         data = b"xxHi\x01H\x00i\x00"
         self.assertEqual(fmexplore.find_text(data, "Hi"), [(2, "ascii"), (5, "utf-16le")])
 
+    def test_text_lines(self):
+        data = (
+            b"\x00\x40\x01\x02\x20\x06Hello "
+            b"\x10\x40\x01\x02\x40\x08\x1b\x02p\x18\x1bwo\n"
+            b"\x40\x01\x02\x65\x02A\x0b"
+        )
+        lines = fmexplore.text_lines(data)
+        self.assertEqual([(f, t) for _, f, t in lines], [(0x20, b"Hello "), (0x40, b"\x1b\x02p\x18\x1bwo\n")])
+        self.assertEqual(len(fmexplore.text_lines(data, include_cells=True)), 3)
+        self.assertEqual(fmexplore.show_escapes(lines[1][2]), "{1b:70 18}wo\u00b6")
+
     def test_hexdump(self):
         self.assertTrue(fmexplore.hexdump(b"ABC").startswith("00000000  41 42 43"))
 
