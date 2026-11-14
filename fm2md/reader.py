@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 
 from fm2md import fmtext
-from fm2md.model import Document, Paragraph, Run
+from fm2md.model import Document, Paragraph, Run, Table, TableCell
 from fm2md.signature import NotFrameMakerError, parse_signature
 
 log = logging.getLogger(__name__)
@@ -53,14 +53,13 @@ def read_document(path: str | Path) -> Document:
 def decode(data: bytes, source: str = "<data>", version: str = "") -> Document:
     """Build a Document from the bytes of a binary .fm file."""
     try:
-        raw_paras = fmtext.paragraphs(data)
+        items = fmtext.flow_items(data)
         guesser = fmtext.TagGuesser.from_data(data)
     except fmtext.FormatError as e:
         raise NotFrameMakerError(f"{source}: {e}") from e
     doc = Document(source=source, version=version)
-    for rp in raw_paras:
-        if not rp.text.strip():
-            continue
+
+    def paragraph(rp: fmtext.RawParagraph) -> Paragraph:
         font = rp.main_font()
         tag = guesser.guess(font)
         if tag:
@@ -78,8 +77,20 @@ def decode(data: bytes, source: str = "<data>", version: str = "") -> Document:
             if char:
                 doc.tag_notes.setdefault(char, "character font, name not decoded yet")
             runs.append(Run(text, char))
-        doc.blocks.append(Paragraph(tag, runs))
-    cells = fmtext.table_cell_count(data)
-    if cells:
-        log.info("%s: %d table cells skipped (tables are not converted yet)", source, cells)
+        return Paragraph(tag, runs)
+
+    tables = 0
+    for item in items:
+        if isinstance(item, fmtext.RawTable):
+            rows = [
+                [TableCell([paragraph(p) for p in c.paragraphs], c.colspan, c.hidden) for c in row]
+                for row in item.rows
+            ]
+            if any(c.paragraphs for row in rows for c in row):
+                doc.blocks.append(Table(rows, item.heading_rows))
+                tables += 1
+        elif item.text.strip():
+            doc.blocks.append(paragraph(item))
+    if tables:
+        log.info("%s: %d tables converted", source, tables)
     return doc

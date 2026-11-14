@@ -2,21 +2,32 @@ import unittest
 
 from fm2md import fmtext
 from fm2md.reader import decode
-from tests.synth import HEADER7, PREFIX7, cell, document, line, pgf_format, pgf_format7, segment, segment7
+from fm2md.model import Paragraph, Table
+from tests.synth import HEADER7, PREFIX7, cell, document, line, pgf_format, pgf_format7, segment, segment7, table_row
 
 ESC_FONT = b"\x1b\x02\x70"  # 1b 02 70 XX 1b switches to font XX
 
 
+ANCHOR = b"\x1c\x02\xc0\x05\x1c"
+
+
 def sample() -> bytes:
-    """Two main-flow segments stored out of order, one table cell, two formats."""
+    """Two main-flow segments stored out of order, a 2x2 table anchored in one, three formats."""
     return document(
         segment(
             2,
-            line(b"Body one.\n", para=3, font=0x20),
+            line(b"Body one." + ANCHOR + b"\n", para=3, font=0x20),
             line(b"Body " + ESC_FONT + b"\x31\x1b" + b"bold" + ESC_FONT + b"\x20\x1b" + b" text.\n", para=4),
+            listed=(0x50, 0x52),
         ),
-        cell(0x40, line(b"Cell text\x0b", para=5, font=0x20)),
+        # Cells stored in a mixed order; the row records put them right.
+        cell(0x40, line(b"b2\x0b", para=8, font=0x20), row=2, col=1),
+        cell(0x40, line(b"Name\x0b", para=5, font=0x20), row=1, col=0),
+        cell(0x40, line(b"Value\x0b", para=6, font=0x20), row=1, col=1),
+        cell(0x40, line(b"a|2\x0b", para=7, font=0x20), row=2, col=0),
         segment(1, line(b"A heading\n", para=1, font=0x30)),
+        table_row(1, 0x40, 2, 1, 0, [0x52, 0x53]),
+        table_row(1, 0x40, 1, 0, 2, [0x50, 0x51], heading=True),
         pgf_format("Heading", 0x30),
         pgf_format("Body", 0x20),
         pgf_format("TableBody", 0x20),
@@ -48,8 +59,39 @@ class FlowTests(unittest.TestCase):
     def test_reading_order_and_cells(self):
         segs = fmtext.segments(sample())
         self.assertEqual([s.seq for s in fmtext.main_flow(segs)], [1, 2])
-        self.assertEqual([s.table for s in segs if s.table is not None], [0x40])
-        self.assertEqual(fmtext.table_cell_count(sample()), 1)
+        self.assertEqual({s.table for s in segs if s.table is not None}, {0x40})
+        self.assertEqual(fmtext.table_cell_count(sample()), 4)
+
+    def test_sequence_numbers_wrap(self):
+        # 127 is followed by 1 again; the frame tells the two "1" segments apart.
+        data = document(
+            segment(1, line(b"late\n", para=9), frame=0x21),
+            segment(127, line(b"middle\n", para=8), frame=0x21),
+            segment(1, line(b"first\n", para=1), frame=0x20),
+            *[segment(n, line(b"x\n", para=2), frame=0x20) for n in range(2, 127)],
+        )
+        texts = [p.text for p in fmtext.paragraphs(data)]
+        self.assertEqual((texts[0], texts[-2], texts[-1]), ("first", "middle", "late"))
+
+    def test_header_bytes_not_taken_for_line_header(self):
+        # Row 0x1F, column 0 looks like the start of a line header; the cell header wins.
+        data = document(cell(0x40, line(b"x\x0b", para=5, font=0x20), row=0x1F, col=0))
+        seg = fmtext.segments(data)[0]
+        self.assertEqual((seg.table, seg.row, seg.col), (0x40, 0x1F, 0))
+
+
+class TableTests(unittest.TestCase):
+    def test_rows(self):
+        rows = fmtext.table_rows(sample())
+        self.assertEqual([(r.group, r.row, r.prev, r.next, r.heading) for r in rows], [(1, 2, 1, 0, False), (1, 1, 0, 2, True)])
+
+    def test_table_follows_its_anchor(self):
+        items = fmtext.flow_items(sample())
+        kinds = [type(i).__name__ for i in items]
+        self.assertEqual(kinds, ["RawParagraph", "RawParagraph", "RawTable", "RawParagraph"])
+        table = items[2]
+        self.assertEqual(table.heading_rows, 1)
+        self.assertEqual([[c.paragraphs[0].text for c in row] for row in table.rows], [["Name", "Value"], ["a|2", "b2"]])
 
     def test_paragraph_runs(self):
         paras = fmtext.paragraphs(sample())
@@ -116,9 +158,11 @@ class DecodeTests(unittest.TestCase):
     def test_document(self):
         with self.assertLogs("fm2md", "INFO") as cm:
             doc = decode(sample())
-        self.assertIn("1 table cells skipped", cm.output[0])
-        self.assertEqual([b.tag for b in doc.blocks], ["Heading", "Body", "Body"])
-        self.assertEqual([r.char_tag for r in doc.blocks[2].runs], [None, "font-49", None])
+        self.assertIn("1 tables converted", cm.output[0])
+        self.assertEqual([type(b) for b in doc.blocks], [Paragraph, Paragraph, Table, Paragraph])
+        paras = [b for b in doc.blocks if isinstance(b, Paragraph)]
+        self.assertEqual([p.tag for p in paras], ["Heading", "Body", "Body"])
+        self.assertEqual([r.char_tag for r in paras[2].runs], [None, "font-49", None])
         self.assertIn("guessed from font 32", doc.tag_notes["Body"])
         self.assertEqual(doc.char_tags(), {"font-49"})
 

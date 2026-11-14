@@ -34,7 +34,14 @@ class CliTests(unittest.TestCase):
         out = self.dir / "out"
         with self.assertLogs("fm2md", "INFO"):
             self.assertEqual(main(["convert", str(p), "-o", str(out), "--config", str(cfg)]), OK)
-        self.assertEqual((out / "a.md").read_text(), "# A heading\n\nBody one.\n\nBody **bold** text.\n")
+        self.assertEqual(
+            (out / "a.md").read_text(),
+            (
+                "# A heading\n\nBody one.\n\n"
+                "| Name | Value |\n| --- | --- |\n| a\\|2 | b2 |\n\n"
+                "Body **bold** text.\n"
+            ),
+        )
 
     def test_tags_shows_how_tags_were_found(self):
         p = self.dir / "a.fm"
