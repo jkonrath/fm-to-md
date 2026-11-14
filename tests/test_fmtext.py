@@ -3,7 +3,7 @@ import unittest
 from fm2md import fmtext
 from fm2md.reader import decode
 from fm2md.model import Paragraph, Table
-from tests.synth import HEADER7, PREFIX7, cell, document, line, pgf_format, pgf_format7, segment, segment7, table_row, user_variable
+from tests.synth import HEADER7, PREFIX7, cell, document, image, line, pgf_format, pgf_format7, segment, segment7, table_row, user_variable
 
 ESC_FONT = b"\x1b\x02\x70"  # 1b 02 70 XX 1b switches to font XX
 
@@ -175,6 +175,12 @@ class VariableTests(unittest.TestCase):
     def test_same_text_is_left_alone(self):
         para = fmtext.flow_items(self.doc("1.0"), {"Version": "1.0", "Other": "x"})[0]
         self.assertEqual(para.text, "Use 1.0 now.")
+
+
+class ImageTests(unittest.TestCase):
+    def test_embedded_images_without_duplicates(self):
+        data = document(image(b"TIFF", b"II*\x00abc"), image(b"PNG", b"\x89PNGxyz"), image(b"TIFF", b"II*\x00abc"))
+        self.assertEqual(fmtext.embedded_images(data), [("tif", b"II*\x00abc"), ("png", b"\x89PNGxyz")])
 
 
 class DecodeTests(unittest.TestCase):

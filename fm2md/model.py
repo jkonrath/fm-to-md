@@ -68,6 +68,8 @@ class Document:
     blocks: list[Block] = field(default_factory=list)
     # How each tag name was arrived at, for `fm2md tags` (e.g. "guessed from font 32").
     tag_notes: dict[str, str] = field(default_factory=dict)
+    # Embedded images as (file extension, bytes). Their place in the text isn't decoded yet.
+    images: list[tuple[str, bytes]] = field(default_factory=list)
 
     def paragraphs(self) -> list[Paragraph]:
         """Every paragraph, including those inside table cells."""

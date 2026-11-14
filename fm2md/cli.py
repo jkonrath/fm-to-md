@@ -86,7 +86,17 @@ def cmd_convert(args: argparse.Namespace) -> int:
         out_dir.mkdir(parents=True, exist_ok=True)
         fname = _md_name(src, used)
         dest = out_dir / fname
-        dest.write_text(renderer.render(doc), encoding="utf-8")
+        text = renderer.render(doc)
+        if args.images and doc.images:
+            image_dir = out_dir / (dest.stem + "-images")
+            image_dir.mkdir(exist_ok=True)
+            for n, (ext, blob) in enumerate(doc.images, 1):
+                (image_dir / f"image-{n}.{ext}").write_bytes(blob)
+            text += (
+                f"\n<!-- fm2md: {len(doc.images)} embedded images saved in {image_dir.name}/; "
+                "their place in the text is not decoded yet -->\n"
+            )
+        dest.write_text(text, encoding="utf-8")
         chapters.append((src.stem, fname))
         log.info("wrote %s", dest)
     if is_book and chapters:
@@ -147,6 +157,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE.fm",
         help="take user variable definitions from this FrameMaker file (repeatable; later files win)",
     )
+    c.add_argument("--images", action="store_true", help="save embedded images next to each Markdown file")
     c.add_argument("--flavor", choices=sorted(FLAVORS), default="plain", help="Markdown flavor (default: plain)")
     c.set_defaults(func=cmd_convert)
 

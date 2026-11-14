@@ -108,6 +108,7 @@ def decode(data: bytes, source: str = "<data>", version: str = "", variables: di
                 tables += 1
         elif item.text.strip():
             doc.blocks.append(paragraph(item))
+    doc.images = fmtext.embedded_images(data)
     if tables:
         log.info("%s: %d tables converted", source, tables)
     if unplaced:

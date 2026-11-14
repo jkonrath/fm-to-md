@@ -760,6 +760,28 @@ def flow_items(data: bytes, variables: dict[str, str] | None = None) -> list[Raw
     return out
 
 
+# ----- embedded images -----------------------------------------------------------
+#
+# ``=TIFF\n#%v <4-byte big-endian length> <data>\n=EndInset``; also ``=PNG``.
+
+_IMAGE_RE = re.compile(rb"=(TIFF|PNG)\n#%v(....)", re.S)
+_IMAGE_EXT = {b"TIFF": "tif", b"PNG": "png"}
+
+
+def embedded_images(data: bytes) -> list[tuple[str, bytes]]:
+    """Embedded TIFF and PNG images as (file extension, bytes), in storage order, duplicates dropped."""
+    out: list[tuple[str, bytes]] = []
+    seen: set[bytes] = set()
+    for m in _IMAGE_RE.finditer(data):
+        n = int.from_bytes(m.group(2), "big")
+        blob = data[m.end() : m.end() + n]
+        if len(blob) != n or data[m.end() + n : m.end() + n + 10] != b"\n=EndInset" or blob in seen:
+            continue
+        seen.add(blob)
+        out.append((_IMAGE_EXT[m.group(1)], blob))
+    return out
+
+
 # ----- formats ---------------------------------------------------------------
 
 

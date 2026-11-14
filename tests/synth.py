@@ -87,5 +87,10 @@ def user_variable(name: str, definition: str) -> bytes:
     return b"\x00\x01\x00" + bytes([len(n)]) + n + bytes([len(d)]) + d + b"\x00\x09"
 
 
+def image(kind: bytes, blob: bytes) -> bytes:
+    """An embedded image block: =TIFF or =PNG, a length, the bytes, =EndInset."""
+    return b"\x00\n=" + kind + b"\n#%v" + len(blob).to_bytes(4, "big") + blob + b"\n=EndInset\n"
+
+
 def document(*parts: bytes, header: bytes = HEADER) -> bytes:
     return header + b"".join(parts)
