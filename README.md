@@ -6,8 +6,10 @@ It uses only the Python standard library.
 
 **Status:** early proof of concept. `convert` writes the main text flow of
 FrameMaker 7 to 12 documents and books in reading order, with character
-formatting. Paragraph tags are guessed from fonts for now, character formats
-are named `font-XX`, and tables, frames and images are skipped. See
+formatting and tables. Paragraph tags are guessed from fonts for now and
+character formats are named `font-XX`. Some tables can't be placed yet and
+are written at the end of the file after a comment. Anchored frames are
+skipped; embedded images can be saved but are not placed in the text. See
 [FORMAT_NOTES.md](FORMAT_NOTES.md).
 
 ## Usage
@@ -20,7 +22,14 @@ python3 -m fm2md tags chapter1.fm                 # paragraph and character tags
 python3 -m fm2md convert chapter1.fm -o out/      # writes out/chapter1.md
 python3 -m fm2md convert manual.book -o out/ --config styles.toml
 python3 -m fm2md info manual.book                 # chapters in book order
+python3 -m fm2md convert manual.book -o out/ --variables vars.fm   # use a shared variable file's values
+python3 -m fm2md convert chapter1.fm -o out/ --images             # also save embedded images
 ```
+
+`--variables` can be repeated; a later file wins. It replaces variable text
+that is out of date in the document with the definition from the variable
+file, as FrameMaker's "import variables" does before a book is printed.
+`--images` writes embedded TIFF and PNG images to `<name>-images/`.
 
 For a book, `convert` writes one `.md` per chapter plus `index.md` linking
 them in order. Generated files (table of contents, index, lists) are skipped.

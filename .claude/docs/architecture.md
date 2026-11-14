@@ -17,18 +17,21 @@ How a file moves through `fm2md`, and why it is split this way.
   here so version-specific decoding can branch on `Signature.major_version`.
 - `fm2md/fmtext.py`: binary text decoding (FORMAT_NOTES.md explains each
   rule). `iter_lines` finds line records and decodes their delta-coded
-  headers; `segments` groups lines and marks table cells; `main_flow` sorts
-  body segments by sequence number; `decode_runs` turns a line into
+  headers; `segments` groups lines and marks table cells; `flow_chains`
+  walks body segments in reading order (sequence numbers wrap, so they
+  can't be sorted); `table_rows` reads table row records; `flow_items`
+  yields paragraphs and tables in order, with variable replacement;
+  `embedded_images` extracts images; `decode_runs` turns a line into
   `(text, font)` runs; `paragraph_formats` and `TagGuesser` read format
   records and guess a paragraph's tag from its font. Version differences
   (line prefix, text encoding) are keyed on the major version here.
 - `fm2md/reader.py`: binary `.fm` → `Document`, on top of `fmtext`. Names
   paragraphs with the guessed tag (or `font-XX`) and character runs with
-  `font-XX`, records how in `Document.tag_notes`, and logs skipped table
-  cells. Rejects MIF, books and versions before 7.
+  `font-XX`, records how in `Document.tag_notes`, builds `Table` blocks,
+  and reads shared variable files (`read_variables`). Rejects MIF, books and versions before 7.
 - `fm2md/model.py`: the IR. `Document` → `blocks` (each a `Paragraph` with a
-  paragraph tag and `Run`s with optional character tags, or a `Placeholder`
-  for out-of-scope objects such as tables and anchored frames). Tag names are
+  paragraph tag and `Run`s with optional character tags, a `Table` of
+  `TableCell`s, or a `Placeholder` for notes and out-of-scope objects). Tag names are
   kept raw; mapping happens at render time so `fm2md tags` can list them.
 - `fm2md/config.py`: `StyleMap`, built from `DEFAULT_CONFIG` with an optional
   JSON/TOML file merged over it. Unknown tags fall back to `p`/`plain` and are
@@ -54,8 +57,8 @@ How a file moves through `fm2md`, and why it is split this way.
 
 Out-of-scope content must never crash conversion. Where the reader knows
 the position of something it can't convert, it emits a `Placeholder` and the
-renderer writes `<!-- fm2md: <kind> not converted -->`. Tables are not
-placed yet (their anchor in the text isn't decoded), so the reader logs how
-many table cells it skipped instead.
+renderer writes `<!-- fm2md: <kind> not converted -->`. A table whose
+place in the text is unknown is written at the end of the document after a
+note comment, so its content is kept.
 Per-file failures are logged and the exit code is 1; other files in a book
 still convert.
