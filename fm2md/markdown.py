@@ -50,6 +50,8 @@ class MarkdownRenderer:
         return f"{lead}{marker}{core}{marker}{trail}" if marker else text
 
     def placeholder(self, block: Placeholder) -> str:
+        if block.kind == "note":
+            return f"<!-- fm2md: {block.detail} -->"
         detail = f": {block.detail}" if block.detail else ""
         return f"<!-- fm2md: {block.kind} not converted{detail} -->"
 

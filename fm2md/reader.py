@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 
 from fm2md import fmtext
-from fm2md.model import Document, Paragraph, Run, Table, TableCell
+from fm2md.model import Document, Paragraph, Placeholder, Run, Table, TableCell
 from fm2md.signature import NotFrameMakerError, parse_signature
 
 log = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ def decode(data: bytes, source: str = "<data>", version: str = "") -> Document:
             runs.append(Run(text, char))
         return Paragraph(tag, runs)
 
-    tables = 0
+    tables = unplaced = 0
     for item in items:
         if isinstance(item, fmtext.RawTable):
             rows = [
@@ -87,10 +87,15 @@ def decode(data: bytes, source: str = "<data>", version: str = "") -> Document:
                 for row in item.rows
             ]
             if any(c.paragraphs for row in rows for c in row):
+                if not item.anchored:
+                    unplaced += 1
+                    doc.blocks.append(Placeholder("note", "the place of the next table in the text is unknown"))
                 doc.blocks.append(Table(rows, item.heading_rows))
                 tables += 1
         elif item.text.strip():
             doc.blocks.append(paragraph(item))
     if tables:
         log.info("%s: %d tables converted", source, tables)
+    if unplaced:
+        log.warning("%s: %d tables put at the end (their place in the text is unknown)", source, unplaced)
     return doc

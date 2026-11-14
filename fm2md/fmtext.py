@@ -196,7 +196,10 @@ def parse_segment_header(pre: bytes) -> SegHeader | None:
                 vals.append(r[0])
                 i = r[1]
             links_zero = vals[:2] == [0, 0] if len(vals) == 4 else False
-            if len(vals) == 4 and i == end and (pre[st - 1] == 0 or links_zero) and vals[2] > 0 and vals[3] > 0:
+            # Two equal integers come before the links (usually 00 00).
+            pair = pre[st - 1] == 0 or (st >= 4 and pre[st - 4] >= 0x80 and pre[st - 4 : st - 2] == pre[st - 2 : st])
+            pair = pair or (st >= 2 and pre[st - 2] == pre[st - 1] < 0x80)
+            if len(vals) == 4 and i == end and (pair or links_zero) and vals[2] > 0 and vals[3] > 0:
                 return SegHeader((vals[0], vals[1]), vals[2], vals[3], tail[0], tail[1])
     return None
 
@@ -267,7 +270,7 @@ class Segment:
     table: int | None = None  # table (page chunk) ID when this is a table cell
     row: int | None = None  # row ID, for a table cell
     col: int | None = None  # column index, for a table cell
-    listed: list[int] = field(default_factory=list)  # IDs from the header's lists (anchored table rows)
+    listed: list[int] = field(default_factory=list)  # IDs from the header's first link and lists (anchored table rows)
     lines: list[Line] = field(default_factory=list)
 
     @property
@@ -290,7 +293,8 @@ def segments(data: bytes) -> list[Segment]:
             cur = Segment(line.offset, obj_type=obj.group(1)[0] if obj else None)
             if hdr:
                 cur.frame, cur.seq = hdr.frame, hdr.seq
-                cur.listed = list(dict.fromkeys(hdr.lists[0] + hdr.lists[1]))
+                first = [hdr.links[0]] if hdr.links[0] else []
+                cur.listed = list(dict.fromkeys(first + hdr.lists[0] + hdr.lists[1] + hdr.lists[2]))
             cell = _CELL_END_RE.search(pre)
             if cell:  # the object type before a cell varies, so the cell header decides
                 cur.table = read_int(cell.group(1), 0)[0]
@@ -491,6 +495,17 @@ _ROW_CELL_RE = re.compile(rb"[\x01-\x07](" + _INT + rb")(" + _INT + rb")(.)\x00(
 _ANCHOR_RE = re.compile(rb"\x1c[\x02\x03]\xc0(.)\x1c", re.S)
 
 
+REFERENCE_TABLE_TITLES = {
+    "HTML Mapping Table",
+    "HTML Options Table",
+    "System Macros",
+    "Cross-Reference Macros",
+    "General Macros",
+    "Character Macros",
+    "Headings Table",
+}
+
+
 @dataclass
 class RowCell:
     cell_id: int
@@ -545,6 +560,11 @@ class RawTable:
     group: int
     rows: list[list[RawCell]] = field(default_factory=list)
     heading_rows: int = 0  # how many leading rows are heading (or title) rows
+    anchored: bool = True  # False when its place in the text wasn't found (it goes last)
+
+    def title(self) -> str:
+        """Text of the first cell that has any."""
+        return next((c.paragraphs[0].text for row in self.rows for c in row if c.paragraphs), "")
 
 
 def _chain(rows: list[RowRecord]) -> list[RowRecord]:
@@ -579,6 +599,7 @@ def flow_items(data: bytes) -> list[RawParagraph | RawTable]:
     for r in table_rows(data):
         groups.setdefault(r.group, []).append(r)
         owners.setdefault(r.cells[0].cell_id, []).append(r.group)
+    heads = {_chain(rows)[0].cells[0].cell_id: g for g, rows in groups.items()}  # first cell of each table
     cells: dict[tuple[int, int, int], Segment] = {}
     for seg in segs:
         if seg.table is not None and seg.row is not None:
@@ -611,8 +632,8 @@ def flow_items(data: bytes) -> list[RawParagraph | RawTable]:
             cands = owners.get(i)
             if cands:
                 g = max(cands, key=lambda g: votes[g])
-                # One stray hit on a long table is an ID that two tables share, not an anchor.
-                if g not in out and votes[g] >= min(2, len(groups[g])):
+                # An ID that two tables share needs more support: a second hit, or being a first row.
+                if g not in out and (len(set(cands)) == 1 or votes[g] >= 2 or heads.get(i) == g):
                     out.append(g)
         return out
 
@@ -641,6 +662,14 @@ def flow_items(data: bytes) -> list[RawParagraph | RawTable]:
             tables = [build(g) for g in pending]
             at = next((i for i, item in enumerate(out) if item is after), len(out) - 1) + 1 if after else len(out)
             out[at:at] = tables
+    # Tables no segment points at: keep the content, at the end. FrameMaker's own
+    # reference-page tables are recognised by their standard titles and dropped.
+    for g in sorted(groups):
+        if g not in placed:
+            table = build(g)
+            if table.title().strip() and table.title().strip() not in REFERENCE_TABLE_TITLES:
+                table.anchored = False
+                out.append(table)
     return out
 
 
