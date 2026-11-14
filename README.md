@@ -4,8 +4,9 @@
 to Markdown. It reads the binary format directly, so FrameMaker is not needed.
 It uses only the Python standard library.
 
-**Status:** early proof of concept. File signatures are recognised, but text
-extraction is not implemented yet. See [FORMAT_NOTES.md](FORMAT_NOTES.md).
+**Status:** early proof of concept. Files and books are recognised and book
+chapter order is read, but text extraction is not in the converter yet. See
+[FORMAT_NOTES.md](FORMAT_NOTES.md).
 
 ## Usage
 
@@ -16,7 +17,11 @@ python3 -m fm2md info chapter1.fm                 # version and basic structure
 python3 -m fm2md tags chapter1.fm                 # paragraph and character tags used
 python3 -m fm2md convert chapter1.fm -o out/      # writes out/chapter1.md
 python3 -m fm2md convert manual.book -o out/ --config styles.toml
+python3 -m fm2md info manual.book                 # chapters in book order
 ```
+
+For a book, `convert` writes one `.md` per chapter plus `index.md` linking
+them in order. Generated files (table of contents, index, lists) are skipped.
 
 Or `pip install .` and run `fm2md …`.
 

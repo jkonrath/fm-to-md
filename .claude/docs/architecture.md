@@ -31,10 +31,17 @@ How a file moves through `fm2md`, and why it is split this way.
   `placeholder`); register them in `FLAVORS` so `--flavor` picks them up.
   Consecutive code paragraphs become one fenced block; consecutive list
   paragraphs of the same kind become one list.
-- `fm2md/cli.py`: `convert`, `tags`, `info`. Book handling (`_inputs`) will
-  expand a `.book` into its chapter list (Phase 4) and write an index file.
+- `fm2md/book.py`: binary `.book` → ordered `Component` list (path plus
+  generated type, if any). Paths come from FrameMaker's `<c>`/`<u>` form
+  and are resolved relative to the book's folder.
+- `fm2md/cli.py`: `convert`, `tags`, `info`. `_inputs` expands a book into
+  its non-generated chapters; `convert` writes one `.md` per chapter and an
+  `index.md` in book order.
 - `tools/fmexplore.py`: research helpers for Phase 1 (hex dump, strings, diff,
-  find, common strings). Not part of the shipped tool.
+  find, common strings, text lines). Not part of the shipped tool.
+- `tools/fmflow.py`: reading-order prototype (segments sorted by sequence
+  number) with a PDF-text scoring command. Once paragraph tags are decoded,
+  its logic moves into `reader.py`.
 
 ## Error handling
 

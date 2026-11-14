@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from fm2md import __version__
+from fm2md.book import read_book, resolve
 from fm2md.config import ConfigError, load_style_map
 from fm2md.markdown import FLAVORS
 from fm2md.reader import NotImplementedYetError, UnsupportedFileError, read_document
@@ -20,13 +21,41 @@ OK, FAILED, USAGE = 0, 1, 2
 
 
 def _inputs(path: Path) -> list[Path]:
-    """Expand an input path into the .fm files to process, in order."""
+    """Expand an input path into the .fm files to process, in book order.
+
+    Generated book components (TOC, index, lists) are skipped: Markdown
+    output gets its own index instead.
+    """
     sig = read_signature(path)
     if sig.kind == "book":
-        raise NotImplementedYetError(
-            f"{path}: FrameMaker {sig.version} book recognised, but book parsing is not implemented yet"
-        )
+        files = []
+        for comp in read_book(path):
+            if comp.is_generated:
+                log.debug("skipping generated component %s (%s)", comp.path, comp.generated)
+                continue
+            files.append(resolve(path, comp))
+        return files
     return [path]
+
+
+def _md_name(src: Path, used: set[str]) -> str:
+    """Output file name for a chapter; book chapters from different folders may share a stem."""
+    name = src.stem + ".md"
+    n = 2
+    while name in used:
+        name = f"{src.stem}-{n}.md"
+        n += 1
+    used.add(name)
+    return name
+
+
+def write_index(out_dir: Path, title: str, chapters: list[tuple[str, str]]) -> Path:
+    """Write index.md linking the converted chapters in book order."""
+    lines = [f"# {title}", ""]
+    lines += [f"1. [{label}]({fname})" for label, fname in chapters]
+    dest = out_dir / "index.md"
+    dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return dest
 
 
 def cmd_convert(args: argparse.Namespace) -> int:
@@ -37,18 +66,26 @@ def cmd_convert(args: argparse.Namespace) -> int:
         return USAGE
     renderer = FLAVORS[args.flavor](styles)
     out_dir = Path(args.output)
+    src_path = Path(args.input)
+    is_book = read_signature(src_path).kind == "book"
     status = OK
-    for src in _inputs(Path(args.input)):
+    used: set[str] = set()
+    chapters: list[tuple[str, str]] = []
+    for src in _inputs(src_path):
         try:
             doc = read_document(src)
-        except (NotFrameMakerError, UnsupportedFileError, NotImplementedYetError) as e:
+        except (NotFrameMakerError, UnsupportedFileError, NotImplementedYetError, OSError) as e:
             log.error("%s", e)
             status = FAILED
             continue
         out_dir.mkdir(parents=True, exist_ok=True)
-        dest = out_dir / (src.stem + ".md")
+        fname = _md_name(src, used)
+        dest = out_dir / fname
         dest.write_text(renderer.render(doc), encoding="utf-8")
+        chapters.append((src.stem, fname))
         log.info("wrote %s", dest)
+    if is_book and chapters:
+        log.info("wrote %s", write_index(out_dir, src_path.stem, chapters))
     return status
 
 
@@ -79,6 +116,11 @@ def cmd_info(args: argparse.Namespace) -> int:
     print(f"signature: <{sig.keyword} {sig.version}> ({sig.length} bytes)")
     print(f"kind:      {sig.kind}")
     print(f"version:   {sig.version} (major {sig.major_version})")
+    if sig.kind == "book":
+        print("components (book order):")
+        for comp in read_book(path):
+            note = f"  [generated: {comp.generated}]" if comp.generated else ""
+            print(f"  {comp.path}{note}")
     return OK
 
 
