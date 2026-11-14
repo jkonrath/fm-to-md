@@ -35,7 +35,7 @@ def font_tag(font: int | None) -> str:
     return "font-none" if font is None else UNKNOWN_TAG.format(font=font)
 
 
-def read_document(path: str | Path) -> Document:
+def read_document(path: str | Path, variables: dict[str, str] | None = None) -> Document:
     path = Path(path)
     data = path.read_bytes()
     sig = parse_signature(data)
@@ -47,13 +47,27 @@ def read_document(path: str | Path) -> Document:
         raise NotFrameMakerError(f"{path}: unrecognised signature <{sig.keyword} {sig.version}>")
     if sig.major_version is None or sig.major_version < 7:
         raise NotImplementedYetError(f"{path}: FrameMaker {sig.version} files are not supported yet")
-    return decode(data, str(path), sig.version)
+    return decode(data, str(path), sig.version, variables)
 
 
-def decode(data: bytes, source: str = "<data>", version: str = "") -> Document:
-    """Build a Document from the bytes of a binary .fm file."""
+def read_variables(paths: list[str | Path]) -> dict[str, str]:
+    """User variable definitions from shared variable files; later files win."""
+    out: dict[str, str] = {}
+    for path in paths:
+        try:
+            out.update(fmtext.user_variables(Path(path).read_bytes()))
+        except fmtext.FormatError as e:
+            raise NotFrameMakerError(f"{path}: {e}") from e
+    return out
+
+
+def decode(data: bytes, source: str = "<data>", version: str = "", variables: dict[str, str] | None = None) -> Document:
+    """Build a Document from the bytes of a binary .fm file.
+
+    ``variables`` (name to text) override the variable text stored in the file.
+    """
     try:
-        items = fmtext.flow_items(data)
+        items = fmtext.flow_items(data, variables)
         guesser = fmtext.TagGuesser.from_data(data)
     except fmtext.FormatError as e:
         raise NotFrameMakerError(f"{source}: {e}") from e

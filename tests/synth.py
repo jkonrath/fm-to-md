@@ -81,5 +81,11 @@ def pgf_format(name: str, font: int) -> bytes:
     return b"\x00\x00" + block + bytes([font, 0, len(name)]) + name.encode() + b"\x00" * 30
 
 
+def user_variable(name: str, definition: str) -> bytes:
+    """A user variable definition record: 00 01 00, then name and definition, both length-prefixed."""
+    n, d = name.encode(), definition.encode()
+    return b"\x00\x01\x00" + bytes([len(n)]) + n + bytes([len(d)]) + d + b"\x00\x09"
+
+
 def document(*parts: bytes, header: bytes = HEADER) -> bytes:
     return header + b"".join(parts)

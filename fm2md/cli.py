@@ -11,7 +11,7 @@ from fm2md import __version__
 from fm2md.book import read_book, resolve
 from fm2md.config import ConfigError, load_style_map
 from fm2md.markdown import FLAVORS
-from fm2md.reader import NotImplementedYetError, UnsupportedFileError, read_document
+from fm2md.reader import NotImplementedYetError, UnsupportedFileError, read_document, read_variables
 from fm2md.signature import NotFrameMakerError, read_signature
 
 log = logging.getLogger("fm2md")
@@ -65,6 +65,11 @@ def cmd_convert(args: argparse.Namespace) -> int:
         log.error("config: %s", e)
         return USAGE
     renderer = FLAVORS[args.flavor](styles)
+    try:
+        variables = read_variables(args.variables or [])
+    except (NotFrameMakerError, OSError) as e:
+        log.error("variables: %s", e)
+        return USAGE
     out_dir = Path(args.output)
     src_path = Path(args.input)
     is_book = read_signature(src_path).kind == "book"
@@ -73,7 +78,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     chapters: list[tuple[str, str]] = []
     for src in _inputs(src_path):
         try:
-            doc = read_document(src)
+            doc = read_document(src, variables)
         except (NotFrameMakerError, UnsupportedFileError, NotImplementedYetError, OSError) as e:
             log.error("%s", e)
             status = FAILED
@@ -136,6 +141,12 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("input", help="a .fm file or a .book file")
     c.add_argument("-o", "--output", required=True, help="output directory")
     c.add_argument("--config", help="style mapping file (.json or .toml)")
+    c.add_argument(
+        "--variables",
+        action="append",
+        metavar="FILE.fm",
+        help="take user variable definitions from this FrameMaker file (repeatable; later files win)",
+    )
     c.add_argument("--flavor", choices=sorted(FLAVORS), default="plain", help="Markdown flavor (default: plain)")
     c.set_defaults(func=cmd_convert)
 

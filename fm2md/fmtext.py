@@ -377,11 +377,14 @@ _DROP = {0x0A, 0x0B, 0x0D}  # end of paragraph, end of cell/flow, soft line brea
 _MAP = {0x08: "\t", 0x09: "\t", 0x11: " "}  # tab, tab, hard space
 
 
-def decode_runs(raw: bytes, font: int | None, encoding: str) -> tuple[list[tuple[str, int | None]], int | None]:
+def decode_runs(
+    raw: bytes, font: int | None, encoding: str, marks: list[tuple[int, int]] | None = None
+) -> tuple[list[tuple[str, int | None]], int | None]:
     """Split one line into (text, font) runs. Returns the runs and the font at the end of the line.
 
     ``1b 02 70 XX 1b`` switches to font XX. Other escapes (anchors, object
-    references, ``1b 00 XX YY 1b``) are dropped for now.
+    references, ``1b 00 XX YY 1b``) are dropped; when ``marks`` is given, each
+    anchor ``1c <k> c0 XX 1c`` is recorded there as (position in the line's text, XX).
     """
     runs: list[tuple[str, int | None]] = []
     buf = bytearray()
@@ -406,6 +409,9 @@ def decode_runs(raw: bytes, font: int | None, encoding: str) -> tuple[list[tuple
                     flush()
                     if len(payload) == 3:
                         font = payload[2]
+                elif b == 0x1C and marks is not None and len(payload) == 3 and payload[1] == 0xC0:
+                    flush()
+                    marks.append((sum(len(t) for t, _ in runs), payload[2]))
                 i = end + 1
                 continue
         if b in _DROP:
@@ -424,6 +430,7 @@ def decode_runs(raw: bytes, font: int | None, encoding: str) -> tuple[list[tuple
 class RawParagraph:
     para_id: int | None
     runs: list[tuple[str, int | None]] = field(default_factory=list)
+    marks: list[tuple[int, int]] = field(default_factory=list)  # (position in text, anchor number)
 
     @property
     def text(self) -> str:
@@ -459,8 +466,11 @@ def _font_at(segs: list[Segment]) -> dict[int, int | None]:
 def _add_line(out: list[RawParagraph], line: Line, font: int | None, enc: str) -> RawParagraph:
     if line.starts_paragraph or not out:
         out.append(RawParagraph(line.para))
-    runs, _ = decode_runs(line.raw, font, enc)
+    marks: list[tuple[int, int]] = []
+    runs, _ = decode_runs(line.raw, font, enc, marks)
     para = out[-1]
+    base = len(para.text)
+    para.marks += [(base + pos, n) for pos, n in marks]
     for text, f in runs:
         if para.runs and para.runs[-1][1] == f:
             para.runs[-1] = (para.runs[-1][0] + text, f)
@@ -477,6 +487,77 @@ def paragraphs(data: bytes) -> list[RawParagraph]:
 def table_cell_count(data: bytes) -> int:
     """Number of table-cell segments."""
     return sum(1 for s in segments(data) if s.table is not None)
+
+
+# ----- variables ---------------------------------------------------------------
+#
+# A variable's text is stored in the line, already resolved, between two
+# anchors. User variable definitions are records ``00 01 00 <name> <definition>``
+# (both length-prefixed) in the string tables near the start of the file.
+
+_VARIABLE_TABLE_END = 0x4000
+_FORMAT_BLOCK_RE = re.compile(r"<(?!\$)[^<>]*>")  # <Emphasis>, <Default ¶ Font>: character formats
+
+
+def user_variables(data: bytes) -> dict[str, str]:
+    """User variable names and their text (character-format building blocks removed).
+
+    Variables built from system building blocks (``<$...>``) are left out:
+    their text depends on where they are used.
+    """
+    enc = text_encoding(major_version(data))
+    out: dict[str, str] = {}
+    for m in re.finditer(rb"\x00\x01\x00", data[:_VARIABLE_TABLE_END]):
+        i = m.end()
+        n = data[i]
+        name = data[i + 1 : i + 1 + n]
+        j = i + 1 + n
+        if not 1 <= n <= 64 or len(name) != n or not all(0x20 <= c < 0x7F for c in name) or j >= len(data):
+            continue
+        value = data[j + 1 : j + 1 + data[j]]
+        if not value or any(c < 0x09 for c in value):
+            continue
+        text = _FORMAT_BLOCK_RE.sub("", value.decode(enc, "replace").replace("\x11", " "))
+        if text and "<$" not in text:
+            out[name.decode("ascii")] = text
+    return out
+
+
+def substitute_variables(para: RawParagraph, own: dict[str, str], new: dict[str, str]) -> int:
+    """Replace stale variable text in ``para``; returns how many were replaced.
+
+    A span between two neighbouring anchors is a variable when its text equals
+    this document's definition of exactly one variable. It is replaced when
+    ``new`` (definitions from a shared variable file) says something else.
+    """
+    by_text: dict[str, list[str]] = {}
+    for name, text in own.items():
+        by_text.setdefault(text, []).append(name)
+    count = 0
+    marks = sorted(para.marks)
+    for (a, _), (b, _) in reversed(list(zip(marks, marks[1:]))):
+        names = by_text.get(para.text[a:b], [])
+        if len(names) != 1 or new.get(names[0], para.text[a:b]) == para.text[a:b]:
+            continue
+        runs: list[tuple[str, int | None]] = []
+        pos, done = 0, False
+        for text, font in para.runs:
+            end = pos + len(text)
+            before, after = text[: max(0, a - pos)], text[max(0, b - pos) :]
+            if not done and end > a:  # the run the variable starts in gives the new text its font
+                before += new[names[0]]
+                done = True
+            pos = end
+            for piece in (before, after):
+                if piece and runs and runs[-1][1] == font:
+                    runs[-1] = (runs[-1][0] + piece, font)
+                elif piece:
+                    runs.append((piece, font))
+        delta = len(new[names[0]]) - (b - a)
+        para.runs = runs
+        para.marks = [(p + delta if p >= b else p, n) for p, n in para.marks]
+        count += 1
+    return count
 
 
 # ----- tables ------------------------------------------------------------------
@@ -581,7 +662,7 @@ def _chain(rows: list[RowRecord]) -> list[RowRecord]:
     return out if len(out) == len(rows) else rows
 
 
-def flow_items(data: bytes) -> list[RawParagraph | RawTable]:
+def flow_items(data: bytes, variables: dict[str, str] | None = None) -> list[RawParagraph | RawTable]:
     """Main-flow paragraphs and tables in reading order.
 
     FM9+: a body segment's header lists the rows of the tables anchored in
@@ -670,6 +751,12 @@ def flow_items(data: bytes) -> list[RawParagraph | RawTable]:
             if table.title().strip() and table.title().strip() not in REFERENCE_TABLE_TITLES:
                 table.anchored = False
                 out.append(table)
+    if variables:
+        own = user_variables(data)
+        for item in out:
+            paras = [item] if isinstance(item, RawParagraph) else [p for row in item.rows for c in row for p in c.paragraphs]
+            for para in paras:
+                substitute_variables(para, own, variables)
     return out
 
 

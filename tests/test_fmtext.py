@@ -3,7 +3,7 @@ import unittest
 from fm2md import fmtext
 from fm2md.reader import decode
 from fm2md.model import Paragraph, Table
-from tests.synth import HEADER7, PREFIX7, cell, document, line, pgf_format, pgf_format7, segment, segment7, table_row
+from tests.synth import HEADER7, PREFIX7, cell, document, line, pgf_format, pgf_format7, segment, segment7, table_row, user_variable
 
 ESC_FONT = b"\x1b\x02\x70"  # 1b 02 70 XX 1b switches to font XX
 
@@ -152,6 +152,29 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(g.candidates(0x20), ["Body"])
         self.assertEqual(g.guess(0x30), "Heading")
         self.assertIsNone(g.guess(0x99))
+
+
+class VariableTests(unittest.TestCase):
+    def doc(self, version: str) -> bytes:
+        text = b"Use " + ANCHOR + ESC_FONT + b"\x31\x1b" + version.encode() + ESC_FONT + b"\x20\x1b" + ANCHOR + b" now.\n"
+        return document(
+            user_variable("Version", "<Bold>" + version + "<Default \xb6 Font>"),
+            user_variable("Page", "<$curpagenum>"),
+            segment(1, line(text, para=1, font=0x20)),
+        )
+
+    def test_definitions(self):
+        self.assertEqual(fmtext.user_variables(self.doc("1.0")), {"Version": "1.0"})
+
+    def test_stale_text_is_replaced(self):
+        shared = fmtext.user_variables(self.doc("2.5"))
+        para = fmtext.flow_items(self.doc("1.0"), shared)[0]
+        self.assertEqual(para.text, "Use 2.5 now.")
+        self.assertEqual(para.runs, [("Use ", 0x20), ("2.5", 0x31), (" now.", 0x20)])
+
+    def test_same_text_is_left_alone(self):
+        para = fmtext.flow_items(self.doc("1.0"), {"Version": "1.0", "Other": "x"})[0]
+        self.assertEqual(para.text, "Use 1.0 now.")
 
 
 class DecodeTests(unittest.TestCase):
