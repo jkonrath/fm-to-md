@@ -5,53 +5,79 @@ Read this file before making changes, and keep it current as you work.
 
 ## Project status
 
-`fm-to-md` is at its very beginning. As of the initial commit the repository
-contains only a README, with no source code, dependencies, build system or
-tests yet. The sections below are scaffolding: fill them in as the project
-takes shape, and replace any "not yet decided" note as soon as a decision is
-made.
+Proof of concept, Phase 1 (format exploration). The CLI, style-mapping config,
+Markdown renderer and test suite exist. The binary reader recognises file
+signatures only. Format exploration has started on one FrameMaker 12 sample
+(see FORMAT_NOTES.md); text extraction is not in the converter yet because
+reading order is not decoded. The plan, constraints and phases come from Jon's
+handoff doc ("FrameMaker to Markdown Converter: Handoff").
 
 ## Purpose
 
 A converter from Adobe FrameMaker documents (`fm`) to Markdown (`md`).
 
-Still to be decided, and to be recorded here once settled:
+- **Input format:** binary FrameMaker `.fm` documents and `.book` files,
+  versions 6 to 12, read directly. FrameMaker is not available and MIF
+  exports are not used; MIF input is detected and rejected with a message.
+- **Output flavor:** plain Markdown, one `.md` per `.fm`. For a book, also a
+  simple index linking the chapters in order (not built yet). Keep the
+  renderer easy to extend with other flavors later.
+- **Proof-of-concept scope:** body text in order, paragraph tags, character
+  tags (bold, italic, code-like), headings. Tables, anchored frames and
+  images, cross-references, footnotes, variables, conditional text, master
+  pages and markers are out of scope: skip them cleanly or leave a visible
+  placeholder comment, and never crash.
 
-- **Input format.** Native FrameMaker `.fm`/`.book` files are binary, so
-  converters usually read MIF (Maker Interchange Format), FrameMaker's text
-  export, instead. Note which input(s) are supported and how users produce them.
-- **Output flavor.** CommonMark, GitHub Flavored Markdown, a
-  static-site-generator dialect, etc.
+## Hard constraints
+
+- **Clean room.** No Adobe code, libraries, SDKs, FDK or headers. No
+  third-party FrameMaker parsers or reverse-engineering projects, used or
+  copied. The parser is written from our own study of sample files.
+- **Standard library only** in the shipped tool. Any third-party package must
+  be flagged to Jon before it is added.
+- **Test-only dependencies** (for example `pypdf` to extract PDF text as an
+  answer key) are allowed in tests only, never imported by `fm2md/`.
+- **unittest**, not pytest, unless Jon approves pytest.
 
 ## Design and architecture
 
-Not yet decided. When code is added, describe here:
+Pipeline: `signature.py` (classify file, read version) → `reader.py` (binary
+→ IR) → `model.Document` → `markdown.py` (render), with `config.py`
+supplying the tag → Markdown mapping. Details and rationale:
+[.claude/docs/architecture.md](.claude/docs/architecture.md).
 
-- **Pipeline.** The stages a document passes through, for example
-  read/parse the source, build an intermediate representation, transform it,
-  and render Markdown. Name the module or file that owns each stage.
-- **Intermediate representation.** The data model between parsing and
-  rendering, if there is one, and why it looks the way it does.
-- **Entry points.** The CLI command(s), library API, or both, and how they map
-  onto the pipeline.
-- **Mapping rules.** How source constructs (headings, lists, tables, cross
-  references, images, conditional text, variables, etc.) map to Markdown, and
-  what is dropped or approximated when there is no direct equivalent.
-- **Directory layout.** A short map of the top-level folders and what lives in
-  each.
-
-Keep this section a summary. Put long design notes in `.claude/docs/` (see
-below) and link to them from here.
+- **Intermediate representation:** `Document` holds `Paragraph`s (raw
+  paragraph tag + `Run`s with raw character tags) and `Placeholder`s for
+  unconverted objects. Tags stay raw so `fm2md tags` can list them.
+- **Entry points:** `python3 -m fm2md` / the `fm2md` console script, with
+  `convert`, `tags` and `info` subcommands (`fm2md/cli.py`).
+- **Mapping rules:** `fm2md/config.py`. Paragraph kinds: `h1`..`h6`, `p`,
+  `ul`, `ol`, `code`, `quote`, `skip`. Character kinds: `bold`, `italic`,
+  `bold-italic`, `code`, `plain`. A JSON or TOML file merges over
+  `DEFAULT_CONFIG`; unmapped tags are logged once and rendered as plain.
+- **Format knowledge:** everything learned about the binary format goes in
+  [FORMAT_NOTES.md](FORMAT_NOTES.md) at the repo root, the project's main
+  record. Update it with every finding, naming the samples it was checked on.
+- **Directory layout:**
+  - `fm2md/`: the converter package (shipped).
+  - `tools/`: format exploration scripts (`fmexplore.py`), not shipped.
+  - `tests/`: unittest suite.
+  - `samples/`: local sample `.fm`/`.book`/PDF files, git-ignored.
+    **Jon's rule: never commit sample files**, and never copy their content
+    (text, excerpts) into tests, fixtures or docs. Tests use synthetic bytes.
 
 ## Tools and dependencies
 
-Not yet decided. When chosen, list here:
-
-- Language and minimum version.
-- Package/dependency manager and the lockfile it uses.
-- Key libraries (parsers, Markdown renderers) and why each was chosen.
-- How to set up a development environment.
-- How to build, run, test, lint and format, as exact commands.
+- **Python 3.13+** (the handoff says to target the current release; 3.13 is
+  what the dev environment has). `tomllib` needs 3.11+.
+- **No runtime dependencies.** Packaging is `pyproject.toml` with setuptools;
+  there is no lockfile because there is nothing to lock.
+- **Run:** `python3 -m fm2md info|tags|convert …`, or `pip install .` then
+  `fm2md …`.
+- **Explore:** `python3 tools/fmexplore.py hexdump|strings|diff|find|common|lines …`
+  (see FORMAT_NOTES.md).
+- **Test:** `python3 -m unittest discover -s tests -t .`
+- No linter or formatter is configured yet.
 
 ## Documenting your changes (required)
 
@@ -77,10 +103,21 @@ kebab-case names such as `.claude/docs/table-conversion.md`.
 
 Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
-- _(none yet)_
+- [architecture.md](.claude/docs/architecture.md): pipeline, modules, IR,
+  how to add a Markdown flavor, error handling.
 
 ## Change log
 
+- **2026-11-14:** Explored the first FrameMaker 12 sample. Recorded the file
+  layout, UTF-8 text, length-prefixed strings and the per-line text record
+  (`40 01 02 flags len text`) in FORMAT_NOTES.md. Added `fmexplore.py lines`.
+  Reading order and tag references are still unknown.
+- **2026-11-14:** Started the converter from Jon's handoff doc: CLI
+  (`convert`, `tags`, `info`), signature detection, IR, JSON/TOML style
+  mapping, plain Markdown renderer, `tools/fmexplore.py`, unittest suite,
+  `FORMAT_NOTES.md` and `.claude/docs/architecture.md`. Recorded the input
+  format (binary .fm/.book, not MIF), output flavor (plain Markdown) and the
+  clean-room and stdlib-only constraints. Text extraction waits on samples.
 - **2026-11-14:** Stated that `fm` means Adobe FrameMaker in the Purpose
   section.
 - **2026-11-14:** Added this AGENTS.md and the `.claude/docs/` folder for

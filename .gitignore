@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+
+# Sample FrameMaker files and their PDFs may be proprietary; keep them local.
+samples/
+out/
