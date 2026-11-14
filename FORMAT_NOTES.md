@@ -17,6 +17,7 @@ only: never paste document text or other content from a sample here.
 | --- | --- | --- |
 | A | one document, no PDF | 12.0 |
 | B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
+| C | controlled reference: one small document made by Jon, with its PDF; one-change variants of it to follow | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
 10.0 vs 12.0 comparisons possible. No samples yet from 6, 8 or 11.
@@ -297,6 +298,40 @@ cross-references, flatten text insets):
   record isn't decoded yet.
 - Images are embedded between `=TIFF` and `=EndInset` markers.
 
+## FM7 (7.0H) layout
+
+Checked against set C. The structures are the FM10 ones with these changes:
+
+- **Line record prefix is `00 00`**, so `00 00 <flags-hi> <flags> <len>`
+  also matches zero padding, and a false match there can swallow the real
+  line that follows. For FM7/8 a candidate counts only when (a) a line
+  header with a non-zero mask sits right before it, (b) the flags byte has
+  no 0x80 bit, and (c) the bytes before the header are empty (the line
+  follows the previous line directly), end in a segment header, or end in
+  a table-cell header. The search must not consume bytes, so rejected
+  candidates can't hide real ones.
+- **Line headers can omit the 0x10 measure** (masks 0x01 and 0x41 seen),
+  so a header without a baseline is still a header.
+- **Object type 0x03** comes before both body segments and table cells.
+  Segment and cell headers look like FM10's; the cell header decides.
+- **Paragraph format block is one byte shorter**: 14 bytes, ending in three
+  zero bytes instead of four. Font, tabs and name follow as in FM10. In set
+  C the guessed tags match the PDF except a bulleted paragraph, whose format
+  shares its default font with Body.
+- **Inline font changes use `1b 00 HH LL 1b`**, not `1b 02 70 XX 1b`. In
+  set C three values appear: one around a manually bolded word, one around
+  an emphasized word, and one that seems to mean "back to the paragraph
+  font" (it also brackets cross-reference text). How these values map to
+  fonts or character formats is unknown; the planned one-change variants
+  should settle it. They are dropped for now, so FM7 output has no
+  character formatting.
+- **Variables and cross-references** are stored with their resolved text in
+  the line, bracketed by `1c 03 c0 XX 1c` markers: one pair of values
+  around variable text, another pair around cross-reference text. The
+  cross-reference source string (`<id>: <tag>: <text>`) names the target's
+  paragraph tag, which agrees with the tag guessed from fonts.
+- Text is FrameRoman (decoded as mac_roman): curly quotes decode correctly.
+
 ## Differences between versions
 
 | Version | Line prefix | Text | Notes |
@@ -304,7 +339,7 @@ cross-references, flatten text insets):
 | 12.0 | `40 01` | UTF-8 | sample A |
 | 10.0 | `40 01` | UTF-8 | set B; reading order tested |
 | 9.0H | `40 00` | UTF-8 | set B; books and text parse (templates only) |
-| 7.0H | `00 00` | probably FrameRoman | set B; covers only |
+| 7.0H | `00 00` | FrameRoman | sets B and C; text, formats and tag guesses work (set C) |
 | 6, 8, 11 | not seen | | |
 
 ## Next steps
@@ -318,5 +353,5 @@ cross-references, flatten text insets):
 3. Table position in the body text, then table conversion.
 4. Remaining reading-order gaps: missed segment headers, duplicates.
 5. Variable references and the `1b 00` / `1c 00` escape forms.
-6. 7.0 body text and the FrameRoman encoding (needs a 7.0 chapter, not a
-   cover).
+6. FM7 inline font values (`1b 00 HH LL`) and the `1c 03` marker values,
+   from the set C variants.

@@ -6,7 +6,7 @@ Read this file before making changes, and keep it current as you work.
 ## Project status
 
 Proof of concept, in Phase 2 (text extraction). `convert` writes Markdown
-for FM 8 to 12 documents and books: main-flow text in reading order (about
+for FM 7 to 12 documents and books (FM7 without character formatting yet): main-flow text in reading order (about
 93% of paragraphs in order on the FM10 samples), with character-format runs.
 Paragraph tags are **guessed** from each paragraph's main font, because the
 paragraph-to-format link is not decoded yet; character runs are named
@@ -139,6 +139,14 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-14:** FM7 support, from Jon's controlled reference document.
+  FM7 line records start `00 00`, so `iter_lines` now checks FM7/8
+  candidates against the surrounding structure instead of taking every
+  match; FM7 object type 0x03; the 14-byte FM7 paragraph format block.
+  FM7 text, formats and tag guesses now work; inline font changes
+  (`1b 00 HH LL`) are not mapped yet. FM10 reading order unchanged
+  (92.7%). Synthetic FM7 tests added. Sample content stays out of git.
 
 - **2026-11-14:** Third format pass, and `convert` now writes Markdown.
   Moved decoding into `fm2md/fmtext.py` (`tools/fmflow.py` now wraps it).

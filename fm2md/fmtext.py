@@ -31,9 +31,12 @@ PARA_END = 0x40
 
 OBJ_BODY = 0x11  # object type before main-flow segments
 OBJ_CELL = 0x12  # object type before table cells and other small flows
+OBJ_TEXT7 = 0x03  # FM7: one object type before body segments and table cells alike
 
 # Object record: 4-byte unique ID (high byte 0), a 0 byte, then the object type.
-_OBJ_RE = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([\x02\x06\x07\x08\x0e\x11\x12\x1b])", re.S)
+_OBJ_TYPES = rb"\x02\x06\x07\x08\x0e\x11\x12\x1b"
+_OBJ_RE = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([" + _OBJ_TYPES + rb"])", re.S)
+_OBJ_RE7 = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([\x03" + _OBJ_TYPES + rb"])", re.S)
 _INT = rb"(?:[\x80-\xbf].|[\x00-\x7f])"
 _TAILS = [
     re.compile(rb"\x01[\x00-\x0f]\x00\x00\x00$"),
@@ -45,6 +48,8 @@ _CELL_RE = re.compile(rb"\x05[\x10\x14](" + _INT + rb")" + _INT + rb"\x00", re.S
 
 # Paragraph and character format records start with this block.
 _FORMAT_RE = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x01]\x00\x00[\x00-\x0f]\x00\x00\x00\x00", re.S)
+# FM7 has one zero byte fewer at the end of the block.
+_FORMAT_RE7 = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x01]\x00\x00[\x00-\x0f]\x00\x00\x00", re.S)
 
 # Names FrameMaker uses on its own reference pages and for table cells.
 _REFERENCE_PREFIXES = ("Mapping Table",)
@@ -169,6 +174,14 @@ class Line:
         return bool(self.flags & PARA_START)
 
 
+_CELL_END_RE = re.compile(rb"\x05[\x10\x14]" + _INT + _INT + rb"\x00" + _INT + _INT + rb"$", re.S)
+
+
+def _plausible_start(pre: bytes) -> bool:
+    """FM7/8 check: a line follows the previous line directly, a segment header, or a cell header."""
+    return not pre or segment_header(pre) is not None or _CELL_END_RE.search(pre) is not None
+
+
 def iter_lines(data: bytes):
     """Yield (Line, gap before it) for each text-line record, in storage order."""
     major = major_version(data)
@@ -178,16 +191,25 @@ def iter_lines(data: bytes):
         b"([" + re.escape(_FLAGS_HI) + b"])(.)(.)",
         re.S,
     )
+    # FM7/8 records start 00 00, which also matches runs of zero padding. There a
+    # candidate only counts when a line header sits right before it, and the
+    # search must not consume bytes, so a rejected zero run can't hide a real line.
+    strict = p1 == 0
+    if strict:
+        pat = re.compile(b"(?=" + pat.pattern + b")", re.S)
     prev_end = 0
     for m in pat.finditer(data):
         if m.start() < prev_end:
             continue
         flags, n = m.group(2)[0], m.group(3)[0]
-        raw = data[m.end() : m.end() + n]
+        end = m.start() + 5
+        raw = data[end : end + n]
         gap = data[prev_end : m.start()]
         k = line_header_len(gap)
+        if strict and (not k or not gap[-k] or flags & 0x80 or not _plausible_start(gap[: len(gap) - k])):
+            continue
         hdr = parse_line_header(gap[len(gap) - k :]) if k else {}
-        prev_end = m.end() + n
+        prev_end = end + n
         yield Line(m.start(), flags, raw, hdr.get("para"), hdr.get("font")), gap[: len(gap) - k]
 
 
@@ -202,17 +224,18 @@ class Segment:
 
     @property
     def is_main_flow(self) -> bool:
-        return self.seq is not None and self.table is None and (self.obj_type == OBJ_BODY or self.seq > 1)
+        return self.seq is not None and self.table is None and (self.obj_type in (OBJ_BODY, OBJ_TEXT7) or self.seq > 1)
 
 
 def segments(data: bytes) -> list[Segment]:
     """Group lines into segments in storage order."""
+    obj_re = _OBJ_RE7 if major_version(data) < 9 else _OBJ_RE
     segs: list[Segment] = []
     cur: Segment | None = None
     for line, pre in iter_lines(data):
         obj = None
         if len(pre) > 20:
-            for obj in _OBJ_RE.finditer(pre):
+            for obj in obj_re.finditer(pre):
                 pass
         hdr = segment_header(pre)
         if hdr or obj or cur is None or len(pre) > 96:
@@ -223,7 +246,7 @@ def segments(data: bytes) -> list[Segment]:
                 cell = None
                 for cell in _CELL_RE.finditer(pre, obj.end()):
                     pass
-                if cell and obj.group(1)[0] == OBJ_CELL:
+                if cell and obj.group(1)[0] in (OBJ_CELL, OBJ_TEXT7):
                     cur.table = read_int(cell.group(1), 0)[0]
             segs.append(cur)
         cur.lines.append(line)
@@ -357,7 +380,8 @@ def paragraph_formats(data: bytes) -> list[Format]:
     tried and the one that ends in a printable name wins.
     """
     out: list[Format] = []
-    for m in _FORMAT_RE.finditer(data):
+    fmt_re = _FORMAT_RE7 if major_version(data) < 8 else _FORMAT_RE
+    for m in fmt_re.finditer(data):
         for has_font in (True, False):
             fmt = _parse_format(data, m.end(), has_font)
             if fmt:

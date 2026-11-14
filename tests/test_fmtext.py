@@ -2,7 +2,7 @@ import unittest
 
 from fm2md import fmtext
 from fm2md.reader import decode
-from tests.synth import cell, document, line, pgf_format, segment
+from tests.synth import HEADER7, PREFIX7, cell, document, line, pgf_format, pgf_format7, segment, segment7
 
 ESC_FONT = b"\x1b\x02\x70"  # 1b 02 70 XX 1b switches to font XX
 
@@ -72,6 +72,32 @@ class FlowTests(unittest.TestCase):
     def test_special_characters(self):
         runs, _ = fmtext.decode_runs(b"a\x08b\x11c\x1c\x02\xc0\x05\x1cd\x0a", 1, "utf-8")
         self.assertEqual(runs, [("a\tb cd", 1)])
+
+
+class FM7Tests(unittest.TestCase):
+    def sample7(self) -> bytes:
+        # Zero padding before the segment would match a 00 00 line prefix on its own.
+        return document(
+            b"\x00" * 64,
+            segment7(
+                1,
+                line(b"First line ", end=False, para=1, font=0x08, prefix=PREFIX7),
+                line(b"continues.\n", start=False, prefix=PREFIX7),
+                line(b"Body text\n", para=2, font=0x0D, prefix=PREFIX7),
+            ),
+            pgf_format7("Heading", 0x08),
+            pgf_format7("Body", 0x0D),
+            header=HEADER7,
+        )
+
+    def test_lines_and_paragraphs(self):
+        paras = fmtext.paragraphs(self.sample7())
+        self.assertEqual([p.text for p in paras], ["First line continues.", "Body text"])
+
+    def test_formats_and_guess(self):
+        data = self.sample7()
+        self.assertEqual([(f.name, f.font) for f in fmtext.paragraph_formats(data)], [("Heading", 8), ("Body", 13)])
+        self.assertEqual([b.tag for b in decode(data).blocks], ["Heading", "Body"])
 
 
 class FormatTests(unittest.TestCase):

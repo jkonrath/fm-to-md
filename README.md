@@ -5,7 +5,7 @@ to Markdown. It reads the binary format directly, so FrameMaker is not needed.
 It uses only the Python standard library.
 
 **Status:** early proof of concept. `convert` writes the main text flow of
-FrameMaker 8 to 12 documents and books in reading order, with character
+FrameMaker 7 to 12 documents and books in reading order, with character
 formatting. Paragraph tags are guessed from fonts for now, character formats
 are named `font-XX`, and tables, frames and images are skipped. See
 [FORMAT_NOTES.md](FORMAT_NOTES.md).
