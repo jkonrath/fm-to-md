@@ -63,15 +63,21 @@ def score(paras: list[str], answer: str) -> tuple[int, int, int, int]:
                 break
         if anchor:
             break
-    pos, miss = [], 0
+    # Repeated text (code lines, common headings) occurs more than once in the
+    # answer: take the first occurrence after the previous paragraph's position.
+    pos, miss, last = [], 0, anchor
     for k in keys:
-        i = answer.find(k, anchor)
+        i = answer.find(k, last)
+        if i < 0:
+            i = answer.find(k, anchor)
         if i < 0:
             i = answer.find(k)
         if i < 0:
             miss += 1
         else:
             pos.append(i)
+            if i >= last or answer.count(k) == 1:
+                last = i
     ok = _lis_len(pos)
     return len(keys), ok, len(pos) - ok, miss
 

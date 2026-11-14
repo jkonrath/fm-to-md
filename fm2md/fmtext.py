@@ -304,9 +304,10 @@ def main_flow(segs: list[Segment]) -> list[Segment]:
     def pick(cur: Segment) -> Segment | None:
         # Look a few numbers ahead to tolerate segments whose header wasn't
         # recognised: first within the same frame, then at the start of another.
+        # Gaps can be long: a page filled by a table has a segment with no text lines.
         for same_frame in (True, False):
             n = cur.seq
-            for _ in range(4):
+            for _ in range(4 if same_frame else 30):
                 n = n % SEQ_WRAP + 1
                 cands = [c for c in by_seq.get(n, ()) if id(c) not in used]
                 if same_frame:
