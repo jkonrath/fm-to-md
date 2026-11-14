@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fm2md.cli import FAILED, OK, main, write_index
 from tests.test_book import fake_book
+from tests.test_fmtext import sample
 
 
 class CliTests(unittest.TestCase):
@@ -25,8 +26,27 @@ class CliTests(unittest.TestCase):
         self.assertIn("kind:      document", buf.getvalue())
         self.assertIn("major 9", buf.getvalue())
 
-    def test_convert_reports_not_implemented_without_crashing(self):
-        p = self.fake("a.fm", b"<MakerFile 12.0>")
+    def test_convert_writes_markdown(self):
+        p = self.dir / "a.fm"
+        p.write_bytes(sample())
+        cfg = self.dir / "styles.json"
+        cfg.write_text('{"paragraph": {"Heading": "h1"}, "character": {"font-49": "bold"}}')
+        out = self.dir / "out"
+        with self.assertLogs("fm2md", "INFO"):
+            self.assertEqual(main(["convert", str(p), "-o", str(out), "--config", str(cfg)]), OK)
+        self.assertEqual((out / "a.md").read_text(), "# A heading\n\nBody one.\n\nBody **bold** text.\n")
+
+    def test_tags_shows_how_tags_were_found(self):
+        p = self.dir / "a.fm"
+        p.write_bytes(sample())
+        buf = StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(main(["tags", str(p)]), OK)
+        self.assertIn("Heading  (guessed from font 48)", buf.getvalue())
+        self.assertIn("font-49  (character font", buf.getvalue())
+
+    def test_convert_reports_unsupported_version_without_crashing(self):
+        p = self.fake("a.fm", b"<MakerFile 6.0>")
         with self.assertLogs("fm2md", "ERROR"):
             self.assertEqual(main(["convert", str(p), "-o", str(self.dir / "out")]), FAILED)
 
@@ -52,8 +72,9 @@ class CliTests(unittest.TestCase):
         (self.dir / "a.fm").write_bytes(b"<MakerFile 10.0>" + b"\x00" * 32)
         with self.assertLogs("fm2md", "ERROR") as cm:
             self.assertEqual(main(["convert", str(p), "-o", str(self.dir / "out")]), FAILED)
-        # title, preface, a, b attempted (TOC skipped): missing files and unreadable ones both logged
-        self.assertEqual(len(cm.output), 4)
+        # title, preface, a, b attempted (TOC skipped): the three missing files are logged
+        self.assertEqual(len(cm.output), 3)
+        self.assertTrue((self.dir / "out" / "index.md").exists())
 
     def test_write_index(self):
         dest = write_index(self.dir, "guide", [("intro", "intro.md"), ("usage", "usage.md")])

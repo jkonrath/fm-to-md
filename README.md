@@ -4,8 +4,10 @@
 to Markdown. It reads the binary format directly, so FrameMaker is not needed.
 It uses only the Python standard library.
 
-**Status:** early proof of concept. Files and books are recognised and book
-chapter order is read, but text extraction is not in the converter yet. See
+**Status:** early proof of concept. `convert` writes the main text flow of
+FrameMaker 8 to 12 documents and books in reading order, with character
+formatting. Paragraph tags are guessed from fonts for now, character formats
+are named `font-XX`, and tables, frames and images are skipped. See
 [FORMAT_NOTES.md](FORMAT_NOTES.md).
 
 ## Usage
@@ -43,6 +45,21 @@ Command = "code"
 ```
 
 Tags with no mapping are logged as warnings and written as plain text.
+
+Until the converter can read every tag name, run `fm2md tags` first. It
+shows each paragraph tag with how it was found (for example "guessed from
+font 32"), and names character formats and unmatched paragraphs by font
+index. Map those names like any other tag:
+
+```toml
+[paragraph]
+SectionHead = "h2"
+"font-4" = "h1"
+
+[character]
+"font-19" = "italic"
+"font-14" = "bold"
+```
 
 ## Tests
 
