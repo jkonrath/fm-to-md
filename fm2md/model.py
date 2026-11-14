@@ -49,6 +49,8 @@ class Document:
     source: str
     version: str
     blocks: list[Block] = field(default_factory=list)
+    # How each tag name was arrived at, for `fm2md tags` (e.g. "guessed from font 32").
+    tag_notes: dict[str, str] = field(default_factory=dict)
 
     def paragraph_tags(self) -> set[str]:
         return {b.tag for b in self.blocks if isinstance(b, Paragraph)}

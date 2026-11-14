@@ -15,10 +15,17 @@ How a file moves through `fm2md`, and why it is split this way.
 - `fm2md/signature.py`: reads the leading `<Keyword version>` and classifies the
   file (binary document, binary book, MIF, unknown). Every entry point starts
   here so version-specific decoding can branch on `Signature.major_version`.
-- `fm2md/reader.py`: binary `.fm` → `Document`. Currently stops after the
-  signature with `NotImplementedYetError`. Phase 2 work goes here; if
-  versions differ a lot, split per-version decoders into a `fm2md/formats/`
-  package and dispatch on the major version.
+- `fm2md/fmtext.py`: binary text decoding (FORMAT_NOTES.md explains each
+  rule). `iter_lines` finds line records and decodes their delta-coded
+  headers; `segments` groups lines and marks table cells; `main_flow` sorts
+  body segments by sequence number; `decode_runs` turns a line into
+  `(text, font)` runs; `paragraph_formats` and `TagGuesser` read format
+  records and guess a paragraph's tag from its font. Version differences
+  (line prefix, text encoding) are keyed on the major version here.
+- `fm2md/reader.py`: binary `.fm` → `Document`, on top of `fmtext`. Names
+  paragraphs with the guessed tag (or `font-XX`) and character runs with
+  `font-XX`, records how in `Document.tag_notes`, and logs skipped table
+  cells. Rejects MIF, books and versions before 7.
 - `fm2md/model.py`: the IR. `Document` → `blocks` (each a `Paragraph` with a
   paragraph tag and `Run`s with optional character tags, or a `Placeholder`
   for out-of-scope objects such as tables and anchored frames). Tag names are
@@ -39,13 +46,16 @@ How a file moves through `fm2md`, and why it is split this way.
   `index.md` in book order.
 - `tools/fmexplore.py`: research helpers for Phase 1 (hex dump, strings, diff,
   find, common strings, text lines). Not part of the shipped tool.
-- `tools/fmflow.py`: reading-order prototype (segments sorted by sequence
-  number) with a PDF-text scoring command. Once paragraph tags are decoded,
-  its logic moves into `reader.py`.
+- `tools/fmflow.py`: research views over `fmtext` (paragraphs with guessed
+  tags, segments) and `eval`, which scores reading order against text
+  extracted from a PDF.
 
 ## Error handling
 
-Out-of-scope content must never crash conversion: the reader emits a
-`Placeholder` and the renderer writes `<!-- fm2md: <kind> not converted -->`.
+Out-of-scope content must never crash conversion. Where the reader knows
+the position of something it can't convert, it emits a `Placeholder` and the
+renderer writes `<!-- fm2md: <kind> not converted -->`. Tables are not
+placed yet (their anchor in the text isn't decoded), so the reader logs how
+many table cells it skipped instead.
 Per-file failures are logged and the exit code is 1; other files in a book
 still convert.

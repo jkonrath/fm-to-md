@@ -101,10 +101,12 @@ def cmd_tags(args: argparse.Namespace) -> int:
         print(f"# {src}")
         print("paragraph tags:")
         for t in sorted(doc.paragraph_tags()):
-            print(f"  {t}")
+            note = doc.tag_notes.get(t)
+            print(f"  {t}" + (f"  ({note})" if note else ""))
         print("character tags:")
         for t in sorted(doc.char_tags()):
-            print(f"  {t}")
+            note = doc.tag_notes.get(t)
+            print(f"  {t}" + (f"  ({note})" if note else ""))
     return status
 
 

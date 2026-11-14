@@ -17,6 +17,7 @@ only: never paste document text or other content from a sample here.
 | --- | --- | --- |
 | A | one document, no PDF | 12.0 |
 | B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
+| C | controlled reference: one small document made by Jon, with its PDF; one-change variants of it to follow | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
 10.0 vs 12.0 comparisons possible. No samples yet from 6, 8 or 11.
@@ -32,7 +33,8 @@ python3 tools/fmexplore.py find sample.fm "Some body text"
 python3 tools/fmexplore.py diff before.fm after.fm     # byte regions that differ
 python3 tools/fmexplore.py common a.fm b.fm c.fm       # strings in every file
 python3 tools/fmexplore.py lines sample.fm             # FM10/12 text-line records
-python3 tools/fmflow.py paras sample.fm                # main flow in reading order (prototype)
+python3 tools/fmflow.py paras sample.fm                # main flow in reading order, with guessed tags
+python3 tools/fmflow.py segments sample.fm             # segments: frame, sequence number, table cells
 python3 tools/fmflow.py eval book.txt *.fm             # score order against PDF text
 python3 -m fm2md info sample.fm                        # signature, version, book components
 ```
@@ -82,9 +84,11 @@ FM9 and FM10 files in set B follow the same broad order.
 
 - **Length-prefixed strings:** one length byte, then that many bytes, no
   terminator. Used for names, paths, cross-reference formats and text lines.
-- **Text encoding:** UTF-8 in 10.0 and 12.0 (curly quotes are multi-byte).
-  Font records still name `FrameRoman`; 7.0 and 9.0 text is probably 8-bit
-  FrameRoman (to confirm with a non-ASCII sample).
+- **Text encoding:** UTF-8 in 9.0, 10.0 and 12.0 (curly quotes are
+  multi-byte; checked on set B's 9.0H template files). FrameMaker 8 added
+  Unicode, so 8.0 is probably UTF-8 too. 7.0 text is probably 8-bit
+  FrameRoman, decoded as Mac Roman for now (hypothesis: the 7.0H samples
+  hold no non-ASCII text).
 - **Compact integers:** one byte below 0x80; otherwise two bytes, value
   `((b0 & 0x3f) << 8) | b1`. Seen for object IDs and sequence numbers up to
   about 0x900. Values that need more bytes not seen yet.
@@ -95,9 +99,11 @@ FM9 and FM10 files in set B follow the same broad order.
   whose bits are set follow. A field is omitted when it has the same value
   as in the previous record. This is why consecutive lines often have only
   1 to 3 header bytes.
-- **Object records** look like `00 00 19 <id> 00 <type> …`. Type `0x11`
-  comes before main-flow text segments; type `0x12` before table cells and
-  other small flows. (hypothesis)
+- **Object records** look like `<4-byte unique ID> 00 <type> …`; the ID's
+  high byte is 0. Type `0x11` comes before main-flow text segments, type
+  `0x12` before table cells and other small flows; `0x02`, `0x06`, `0x07`,
+  `0x08`, `0x0e` and `0x1b` also occur. (Earlier notes read the ID as
+  `00 00 19 <id>`; that only matched IDs that happened to start `00 19`.)
 
 ## Text lines
 
@@ -108,16 +114,28 @@ Text is stored **one laid-out line at a time**. Each line record is:
 ```
 
 - `P1 P2` is `40 01` in 10.0 and 12.0, `40 00` in 9.0, and `00 00` in 7.0.
-- `flags-hi` is usually `02`; `00`, `22` and `42` also occur.
+  `P2` can also have bit `0x10` set (`40 11`); generated TOC entries all
+  do. Missing that form dropped every line of a generated list.
+- `flags-hi` is usually `02`; `00`, `20`, `22`, `40` and `42` also occur.
 - `flags` bit 0x20 = first line of a paragraph; bit 0x40 = last line (the
   text then ends in `0a`). Table-cell lines end in `0b`. Other bits are
   unknown.
 - `<mask>` fields (per bit): 0x01 int, 0x02 int, 0x04 measure, 0x08 measure,
-  0x10 measure, 0x20 measure; 0x40 is a flag with no data. Field 0x01 is a
-  per-paragraph ID. Field 0x02 is the same number for all paragraphs of one
-  style and matches a number stored in each paragraph format record, but two
-  different formats can share it, so it is probably a spacing or font value
-  rather than the format itself.
+  0x10 measure, 0x20 measure; 0x40 is a flag with no data.
+  - Field 0x01 is the **paragraph ID**. IDs are numbered across the whole
+    document (body, master and reference pages) in creation order; each
+    table cell's paragraph gets the next ID.
+  - Field 0x02 is the **font index** in effect at the start of the line.
+    It changes mid-paragraph when a line starts inside a character-formatted
+    run. A paragraph format record stores its default font in the same index
+    space (see Paragraph and character formats).
+  - Field 0x10 is the line's baseline position; it grows down the page.
+    No field holds the line's horizontal position, so indents come from the
+    paragraph format, not from the line.
+- **Delta coding is against the previous line header in storage order.** A
+  missing field keeps the value the last header gave it, even if the
+  previous line's text changed the font with an escape. Reading the font
+  from the text state instead lost the bold lead-in of some list items.
 
 Special bytes inside text:
 
@@ -126,9 +144,25 @@ Special bytes inside text:
 | `0a` | end of paragraph |
 | `0b` | end of cell / end of flow |
 | `11` | probably a non-breaking (hard) space; runs of them indent code lines |
-| `1b <n> <n bytes> 1b` | inline escape; `1b 02 70 XX 1b` switches character format |
-| `1c <n> <n bytes> 1c` | inline anchor; `1c 02 c0 XX 1c` at heading starts (markers or xref targets) |
-| `1b 00 …` / `1c 00 …` / `1c 03 …` | other escape forms, seen in title pages and variable definitions; not decoded |
+| `08` | tab (also `09`) |
+| `0d` | probably a soft hyphen or optional break; dropped |
+| `1b <kind> <1–2 bytes> 1b` | inline escape (5 or 4 bytes in all) |
+| `1c <kind> <1–2 bytes> 1c` | inline anchor or object reference |
+
+The second byte is a kind (0 to 4), not a length. Forms counted across all
+set B text lines:
+
+| Form | Count | Meaning |
+| --- | --- | --- |
+| `1b 02 70 XX 1b` | ~8,000 | switch to font index XX (same index space as line field 0x02) |
+| `1b 02 70 1b` | ~400 | back to the paragraph's default font (hypothesis) |
+| `1b 00 XX YY 1b` | ~1,500 | font change with a 2-byte value in another index space; not decoded |
+| `1b 03 c0 XX 1b` | ~400 | not decoded |
+| `1c 02 c0 XX 1c` | ~3,200 | anchor at heading starts (markers or xref targets) |
+| `1c 00 XX YY 1c` | ~1,300 | object reference, for example each generated TOC entry's hypertext link |
+| `1c 03 c0 XX 1c`, `1c 04 b0 XX 1c` | ~1,200 | not decoded |
+
+Longer runs between two `1c` bytes are payload bytes, not escapes.
 
 ## Reading order
 
@@ -145,34 +179,84 @@ Paragraphs are not stored in reading order, but they are stored in
 - **Sorting main-flow segments by `seq` gives reading order.** Lines inside
   a segment are already in order.
 
-Results with `tools/fmflow.py eval` against PDF text, set B, 10.0 files,
-2026-11-14: of 4,564 paragraphs checked, 84% are in order, 12% are
-misplaced and 4% are not in the PDF.
+- Header tails seen after `01`: `<x> 00 00 00`, `00 00 01 <int> 00`, and
+  `00 00 01 <int> 01 <int>`. When `link1` and `link2` are 0 the byte
+  before them need not be 0.
+- **Table cells** start with an object record of type `0x12` and, instead
+  of a sequence number, a cell header `05 10|14 <table ID> <int> 00 …`
+  (probably followed by row and column). They are not part of the main
+  flow. Any gap that holds an object record starts a new segment, which
+  keeps cell text out of the paragraph stored before it.
+- Reference-page tables (for example FrameMaker's HTML mapping table) are
+  stored as cells too.
+
+Results with `tools/fmflow.py eval` against PDF text, set B, 10.0 files
+(9 books):
+
+| Date | Checked | In order | Misplaced | Not in PDF |
+| --- | --- | --- | --- | --- |
+| 2026-11-14, first pass | 4,564 | 84% | 12% | 4% |
+| 2026-11-14, second pass | 4,055 | 92.7% | 6.5% | 0.9% |
+
+The second pass checks fewer paragraphs because table-cell text no longer
+leaks into the main flow. It also recognises `40 11` lines, the third
+header tail, generalised object records and 5-byte escapes.
 
 Known gaps:
 
-- Some segments' headers are still missed, so their lines get attached to
-  the segment stored before them.
-- Anchored-frame text (figure captions) and table text land in the main flow
-  out of place.
+- Some segments' headers are still missed.
+- Table position: a table's anchor in the body text is not found yet, so
+  tables are skipped (the converter logs how many cells it skipped).
 - A few paragraphs appear twice (probably hidden conditional text or
   leftover copies); conditions are not decoded yet.
-- 9.0 and 7.0 files need their own line prefix (above) and are not yet
-  tested against PDFs.
+- Some chapters were edited after their PDF was made, so a few "not in PDF"
+  paragraphs are real text, not errors.
+- 9.0 files parse (templates only, no PDF to check against); 7.0 samples
+  are covers with no body text.
 
 ## Paragraph and character formats
 
 - Format records share a common block:
-  `06 06|09 01 00 00 00 00 00|01 00 00 0x 00 00 00 00 <n> 00 <len> <name>`.
-  The paragraph format name follows. The same block opens character format
-  records.
-- Each document has a catalog copy and the formats actually used, so names
-  repeat.
-- **Not solved yet:** how a paragraph points to its paragraph format. The
-  line header's field 0x02 is the closest lead, but it isn't unique
-  (see Text lines).
-- Inline `1b 02 70 XX 1b` likely indexes the character format list; not
-  confirmed.
+  `06 05|06|09 <b> 00 00 00 00 00|01 00 00 0x 00 00 00 00`.
+- A **paragraph format record** continues with: the default font index
+  (compact integer; sometimes absent, see below), a tab-stop count, the tab
+  stops, then the length-prefixed format name, the next-paragraph tag,
+  numbering string and other properties. Each tab stop is a measurement,
+  a type byte, a leader flag, a leader character and a length-prefixed
+  string. `fm2md/fmtext.py` (`paragraph_formats`) parses this far.
+- The font field is missing from some records, and the common block reads
+  the same with or without it, so the presence flag is somewhere not yet
+  found. The parser tries both readings and keeps the one that ends in a
+  printable name.
+- Names repeat. Besides the catalog there is one record per distinct set of
+  paragraph properties in use. For example a reference-page table whose
+  cells each use a different font has one `Mapping Table Cell` record per
+  font, with that font index.
+- **Not solved yet: how a paragraph points to its format.** Checked and
+  ruled out on set B (10.0):
+  - The line header holds only the paragraph ID, the font and positions.
+    In a generated TOC, first- and second-level entries have byte-identical
+    line records apart from the ID, yet different formats (indents).
+  - No table keyed by paragraph ID was found: the IDs don't occur as
+    compact or fixed-width integers outside line headers and table rows,
+    and no fixed-stride or ordered run of IDs matches the TOC's level
+    pattern.
+  - The table at the start of the file that maps unique IDs to
+    `(type, ID)` pairs (type 2 = paragraph) holds no format reference.
+  This needs a pair of files that differ by one paragraph's tag (see Next
+  steps).
+- **Provisional tag guess:** the converter matches a paragraph's main font
+  (the font covering most of its text) against the formats' default fonts.
+  Names starting `Mapping Table` (reference pages) and `Cell` or `Table` are
+  set aside when another candidate exists; ties go to the name with the
+  most records. On set B this finds headings reliably where the heading
+  font is unique, but cannot tell body text from list items that share a
+  font. `fm2md tags` shows each guess and the other candidates.
+- **Character formats:** `1b 02 70 XX 1b` switches to font index XX, the
+  same index space as line field 0x02. Named character formats (records
+  after the paragraph formats) exist, but the link from a font index to a
+  name is not decoded. The converter names character runs `font-XX` so the
+  config can map them.
 
 ## Book files
 
@@ -214,21 +298,60 @@ cross-references, flatten text insets):
   record isn't decoded yet.
 - Images are embedded between `=TIFF` and `=EndInset` markers.
 
+## FM7 (7.0H) layout
+
+Checked against set C. The structures are the FM10 ones with these changes:
+
+- **Line record prefix is `00 00`**, so `00 00 <flags-hi> <flags> <len>`
+  also matches zero padding, and a false match there can swallow the real
+  line that follows. For FM7/8 a candidate counts only when (a) a line
+  header with a non-zero mask sits right before it, (b) the flags byte has
+  no 0x80 bit, and (c) the bytes before the header are empty (the line
+  follows the previous line directly), end in a segment header, or end in
+  a table-cell header. The search must not consume bytes, so rejected
+  candidates can't hide real ones.
+- **Line headers can omit the 0x10 measure** (masks 0x01 and 0x41 seen),
+  so a header without a baseline is still a header.
+- **Object type 0x03** comes before both body segments and table cells.
+  Segment and cell headers look like FM10's; the cell header decides.
+- **Paragraph format block is one byte shorter**: 14 bytes, ending in three
+  zero bytes instead of four. Font, tabs and name follow as in FM10. In set
+  C the guessed tags match the PDF except a bulleted paragraph, whose format
+  shares its default font with Body.
+- **Inline font changes use `1b 00 HH LL 1b`**, not `1b 02 70 XX 1b`. In
+  set C three values appear: one around a manually bolded word, one around
+  an emphasized word, and one that seems to mean "back to the paragraph
+  font" (it also brackets cross-reference text). How these values map to
+  fonts or character formats is unknown; the planned one-change variants
+  should settle it. They are dropped for now, so FM7 output has no
+  character formatting.
+- **Variables and cross-references** are stored with their resolved text in
+  the line, bracketed by `1c 03 c0 XX 1c` markers: one pair of values
+  around variable text, another pair around cross-reference text. The
+  cross-reference source string (`<id>: <tag>: <text>`) names the target's
+  paragraph tag, which agrees with the tag guessed from fonts.
+- Text is FrameRoman (decoded as mac_roman): curly quotes decode correctly.
+
 ## Differences between versions
 
 | Version | Line prefix | Text | Notes |
 | --- | --- | --- | --- |
 | 12.0 | `40 01` | UTF-8 | sample A |
 | 10.0 | `40 01` | UTF-8 | set B; reading order tested |
-| 9.0H | `40 00` | probably FrameRoman | set B; books parse |
-| 7.0H | `00 00` | probably FrameRoman | set B; covers only |
+| 9.0H | `40 00` | UTF-8 | set B; books and text parse (templates only) |
+| 7.0H | `00 00` | FrameRoman | sets B and C; text, formats and tag guesses work (set C) |
 | 6, 8, 11 | not seen | | |
 
 ## Next steps
 
-1. Find the paragraph-to-format link (paragraph tags), then the character
-   format index for `1b 02 70 XX`.
-2. Close the reading-order gaps: missed segment headers, anchored frames,
-   duplicates.
-3. Decode variable references and the `1b 00` / `1c 00` escape forms.
-4. Test 9.0 and 7.0 text against PDFs and confirm the FrameRoman encoding.
+1. **Paragraph-to-format link.** Fastest route: a tiny document saved
+   twice, identical except one paragraph's tag (for example Body changed to
+   Heading1); `fmexplore.py diff` then shows where the reference lives.
+   Similar pairs would settle character format names (one word given a
+   character tag), variable references, and table anchors.
+2. Font index to character format name.
+3. Table position in the body text, then table conversion.
+4. Remaining reading-order gaps: missed segment headers, duplicates.
+5. Variable references and the `1b 00` / `1c 00` escape forms.
+6. FM7 inline font values (`1b 00 HH LL`) and the `1c 03` marker values,
+   from the set C variants.

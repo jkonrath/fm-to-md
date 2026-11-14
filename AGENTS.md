@@ -5,14 +5,14 @@ Read this file before making changes, and keep it current as you work.
 
 ## Project status
 
-Proof of concept, between Phase 1 (format exploration) and Phase 2 (text
-extraction). The CLI, style-mapping config, Markdown renderer, book parsing
-and test suite exist. `convert` reads books (chapter order works on all
-sample books) but cannot extract a document's text yet: a research
-prototype in `tools/fmflow.py` recovers reading order for about 84% of
-paragraphs in FM10 samples, but paragraph tags are not decoded. See
-FORMAT_NOTES.md. The plan, constraints and phases come from Jon's handoff
-doc ("FrameMaker to Markdown Converter: Handoff").
+Proof of concept, in Phase 2 (text extraction). `convert` writes Markdown
+for FM 7 to 12 documents and books (FM7 without character formatting yet): main-flow text in reading order (about
+93% of paragraphs in order on the FM10 samples), with character-format runs.
+Paragraph tags are **guessed** from each paragraph's main font, because the
+paragraph-to-format link is not decoded yet; character runs are named
+`font-XX` until their names are decoded. Tables, anchored frames and other
+objects are skipped. See FORMAT_NOTES.md. The plan, constraints and phases
+come from Jon's handoff doc ("FrameMaker to Markdown Converter: Handoff").
 
 ## Purpose
 
@@ -22,7 +22,7 @@ A converter from Adobe FrameMaker documents (`fm`) to Markdown (`md`).
   versions 6 to 12, read directly. FrameMaker is not available and MIF
   exports are not used; MIF input is detected and rejected with a message.
 - **Output flavor:** plain Markdown, one `.md` per `.fm`. For a book, also a
-  simple index linking the chapters in order (not built yet). Keep the
+  simple index linking the chapters in order. Keep the
   renderer easy to extend with other flavors later.
 - **Proof-of-concept scope:** body text in order, paragraph tags, character
   tags (bold, italic, code-like), headings. Tables, anchored frames and
@@ -49,10 +49,23 @@ A converter from Adobe FrameMaker documents (`fm`) to Markdown (`md`).
 
 ## Design and architecture
 
-Pipeline: `signature.py` (classify file, read version) → `reader.py` (binary
-→ IR) → `model.Document` → `markdown.py` (render), with `config.py`
+Pipeline: `signature.py` (classify file, read version) → `fmtext.py`
+(decode lines, segments, fonts and formats) → `reader.py` (build the IR,
+name tags) → `model.Document` → `markdown.py` (render), with `config.py`
 supplying the tag → Markdown mapping. Details and rationale:
 [.claude/docs/architecture.md](.claude/docs/architecture.md).
+
+- **Decoding:** `fm2md/fmtext.py` holds all binary text decoding: line
+  records and their delta-coded headers, segments and reading order, table
+  cells (kept out of the main flow), inline escapes and font runs, and
+  paragraph format records. Each rule there is described in
+  FORMAT_NOTES.md; keep the two in step.
+- **Tag naming (provisional):** `reader.py` names a paragraph with
+  `TagGuesser`, which matches the paragraph's main font against the
+  paragraph formats' default fonts; with no match the tag is `font-XX`.
+  Character runs in a font other than the paragraph's are tagged `font-XX`.
+  `Document.tag_notes` records how each tag was found, and `fm2md tags`
+  prints it. Replace the guess once the real format link is decoded.
 
 - **Intermediate representation:** `Document` holds `Paragraph`s (raw
   paragraph tag + `Run`s with raw character tags) and `Placeholder`s for
@@ -74,9 +87,11 @@ supplying the tag → Markdown mapping. Details and rationale:
 - **Directory layout:**
   - `fm2md/`: the converter package (shipped).
   - `tools/`: research scripts, not shipped: `fmexplore.py` (hex dumps,
-    strings, diffs, text lines) and `fmflow.py` (reading-order prototype
-    with an `eval` command that scores against PDF text).
-  - `tests/`: unittest suite.
+    strings, diffs, text lines) and `fmflow.py` (views over `fm2md.fmtext`:
+    paragraphs with guessed tags, segments, and an `eval` command that
+    scores reading order against PDF text).
+  - `tests/`: unittest suite. `tests/synth.py` builds synthetic
+    FrameMaker-like bytes (segments, lines, cells, format records).
   - `samples/`: local sample `.fm`/`.book`/PDF files, git-ignored.
     **Jon's rule: never commit sample files**, and never copy their content
     (text, excerpts) into tests, fixtures or docs. Tests use synthetic bytes.
@@ -124,6 +139,26 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-14:** FM7 support, from Jon's controlled reference document.
+  FM7 line records start `00 00`, so `iter_lines` now checks FM7/8
+  candidates against the surrounding structure instead of taking every
+  match; FM7 object type 0x03; the 14-byte FM7 paragraph format block.
+  FM7 text, formats and tag guesses now work; inline font changes
+  (`1b 00 HH LL`) are not mapped yet. FM10 reading order unchanged
+  (92.7%). Synthetic FM7 tests added. Sample content stays out of git.
+
+- **2026-11-14:** Third format pass, and `convert` now writes Markdown.
+  Moved decoding into `fm2md/fmtext.py` (`tools/fmflow.py` now wraps it).
+  Findings: line field 0x02 is the font index, delta-coded against the
+  previous header; `40 11` line prefixes (generated lists); a third
+  segment-header tail; object records are a 4-byte unique ID plus type;
+  table-cell segments and their header; escapes are
+  `ESC <kind> <1-2 bytes> ESC`; FM9 text is UTF-8; paragraph format
+  records parsed to name and default font. Reading order on the FM10
+  samples went from 84% to 92.7% in order, mostly by keeping table cells
+  out of the main flow. The paragraph-to-format link is still unknown, so
+  tags are guessed from fonts; FORMAT_NOTES.md lists what was ruled out.
 
 - **2026-11-14:** Second format pass on 11 sample books with PDFs (FM 7, 9,
   10). Added `fm2md/book.py` and book support in `convert` and `info`

@@ -1,15 +1,26 @@
 """Read a binary FrameMaker document into the intermediate model.
 
-Only the signature is understood so far. Text extraction (Phase 2) will be
-filled in here as FORMAT_NOTES.md records how text runs and tags are stored.
+The decoding is in fm2md.fmtext (see FORMAT_NOTES.md). This module turns its
+paragraphs and font runs into model.Paragraph and model.Run.
+
+Tag names are provisional. How a paragraph points at its paragraph format is
+not decoded yet, so the paragraph tag is guessed from the paragraph's main
+font. Character formats are named by font index (``font-19``) until their
+names are decoded; map those names in the config file like any other tag.
 """
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
-from fm2md.model import Document
+from fm2md import fmtext
+from fm2md.model import Document, Paragraph, Run
 from fm2md.signature import NotFrameMakerError, parse_signature
+
+log = logging.getLogger(__name__)
+
+UNKNOWN_TAG = "font-{font}"
 
 
 class UnsupportedFileError(Exception):
@@ -18,6 +29,10 @@ class UnsupportedFileError(Exception):
 
 class NotImplementedYetError(Exception):
     """The file is valid but the reader can't decode it yet."""
+
+
+def font_tag(font: int | None) -> str:
+    return "font-none" if font is None else UNKNOWN_TAG.format(font=font)
 
 
 def read_document(path: str | Path) -> Document:
@@ -30,7 +45,41 @@ def read_document(path: str | Path) -> Document:
         raise UnsupportedFileError(f"{path}: this is a book file; pass it to 'convert' as a book")
     if sig.kind != "document":
         raise NotFrameMakerError(f"{path}: unrecognised signature <{sig.keyword} {sig.version}>")
-    raise NotImplementedYetError(
-        f"{path}: FrameMaker {sig.version} document recognised, "
-        "but text extraction is not implemented yet (see FORMAT_NOTES.md)"
-    )
+    if sig.major_version is None or sig.major_version < 7:
+        raise NotImplementedYetError(f"{path}: FrameMaker {sig.version} files are not supported yet")
+    return decode(data, str(path), sig.version)
+
+
+def decode(data: bytes, source: str = "<data>", version: str = "") -> Document:
+    """Build a Document from the bytes of a binary .fm file."""
+    try:
+        raw_paras = fmtext.paragraphs(data)
+        guesser = fmtext.TagGuesser.from_data(data)
+    except fmtext.FormatError as e:
+        raise NotFrameMakerError(f"{source}: {e}") from e
+    doc = Document(source=source, version=version)
+    for rp in raw_paras:
+        if not rp.text.strip():
+            continue
+        font = rp.main_font()
+        tag = guesser.guess(font)
+        if tag:
+            others = [n for n in guesser.candidates(font) if n != tag]
+            note = f"guessed from font {font}"
+            if others:
+                note += "; same font as " + ", ".join(others)
+        else:
+            tag = font_tag(font)
+            note = "no paragraph format with this font"
+        doc.tag_notes.setdefault(tag, note)
+        runs = []
+        for text, f in rp.runs:
+            char = None if f == font else font_tag(f)
+            if char:
+                doc.tag_notes.setdefault(char, "character font, name not decoded yet")
+            runs.append(Run(text, char))
+        doc.blocks.append(Paragraph(tag, runs))
+    cells = fmtext.table_cell_count(data)
+    if cells:
+        log.info("%s: %d table cells skipped (tables are not converted yet)", source, cells)
+    return doc
