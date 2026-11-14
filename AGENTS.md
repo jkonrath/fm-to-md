@@ -13,11 +13,15 @@ made.
 
 ## Purpose
 
-A converter that produces Markdown (`md`) from an `fm` source format.
-Exactly what the source format is, and what the output Markdown flavor is
-(CommonMark, GitHub Flavored Markdown, a static-site-generator dialect, etc.),
-is not yet documented. The first agent or person to establish this should
-record it here.
+A converter from Adobe FrameMaker documents (`fm`) to Markdown (`md`).
+
+Still to be decided, and to be recorded here once settled:
+
+- **Input format.** Native FrameMaker `.fm`/`.book` files are binary, so
+  converters usually read MIF (Maker Interchange Format), FrameMaker's text
+  export, instead. Note which input(s) are supported and how users produce them.
+- **Output flavor.** CommonMark, GitHub Flavored Markdown, a
+  static-site-generator dialect, etc.
 
 ## Design and architecture
 
@@ -77,5 +81,7 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
 ## Change log
 
+- **2026-11-14:** Stated that `fm` means Adobe FrameMaker in the Purpose
+  section.
 - **2026-11-14:** Added this AGENTS.md and the `.claude/docs/` folder for
   agent-maintained documentation.
