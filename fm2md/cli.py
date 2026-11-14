@@ -93,7 +93,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
             for n, (ext, blob) in enumerate(doc.images, 1):
                 (image_dir / f"image-{n}.{ext}").write_bytes(blob)
             text += (
-                f"\n<!-- fm2md: {len(doc.images)} embedded images saved in {image_dir.name}/; "
+                f"\n<!-- fm2md: {len(doc.images)} embedded image{'' if len(doc.images) == 1 else 's'} saved in {image_dir.name}/; "
                 "their place in the text is not decoded yet -->\n"
             )
         dest.write_text(text, encoding="utf-8")

@@ -43,6 +43,27 @@ class CliTests(unittest.TestCase):
             ),
         )
 
+    def test_convert_with_images_and_variables(self):
+        from tests.synth import document, image, line, segment, user_variable
+
+        anchor = b"\x1c\x02\xc0\x05\x1c"
+        (self.dir / "a.fm").write_bytes(
+            document(
+                user_variable("Version", "1.0"),
+                image(b"PNG", b"\x89PNGdata"),
+                segment(1, line(b"Use " + anchor + b"1.0" + anchor + b".\n", para=1, font=2)),
+            )
+        )
+        (self.dir / "vars.fm").write_bytes(document(user_variable("Version", "2.5")))
+        out = self.dir / "out"
+        args = ["convert", str(self.dir / "a.fm"), "-o", str(out), "--images", "--variables", str(self.dir / "vars.fm")]
+        with self.assertLogs("fm2md", "INFO"):
+            self.assertEqual(main(args), OK)
+        text = (out / "a.md").read_text()
+        self.assertTrue(text.startswith("Use 2.5.\n"))
+        self.assertIn("1 embedded image saved in a-images/", text)
+        self.assertEqual((out / "a-images" / "image-1.png").read_bytes(), b"\x89PNGdata")
+
     def test_tags_shows_how_tags_were_found(self):
         p = self.dir / "a.fm"
         p.write_bytes(sample())

@@ -48,6 +48,12 @@ class LineTests(unittest.TestCase):
         data = document(segment(1, line(b"x\n", para=1, font=2).replace(b"\x40\x01\x02", b"\x40\x11\x00")))
         self.assertEqual([ln.raw for ln, _ in fmtext.iter_lines(data)], [b"x\n"])
 
+    def test_prefix_follows_the_file_not_the_signature(self):
+        # Signature says 10.0, lines use the 9.0 prefix (seen in files saved by mixed versions).
+        data = document(segment(1, line(b"old prefix\n", para=1, font=2, prefix=b"\x40\x00")))
+        self.assertEqual(fmtext.line_prefix(data), (0x40, 0x00))
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["old prefix"])
+
     def test_version_check(self):
         with self.assertRaises(fmtext.FormatError):
             fmtext.major_version(b"<MIFFile 10.0>")

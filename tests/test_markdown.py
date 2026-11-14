@@ -2,7 +2,7 @@ import unittest
 
 from fm2md.config import load_style_map
 from fm2md.markdown import MarkdownRenderer
-from fm2md.model import Document, Paragraph, Placeholder, Run
+from fm2md.model import Document, Paragraph, Placeholder, Run, Table, TableCell
 
 
 
@@ -38,6 +38,29 @@ class RendererTests(unittest.TestCase):
     def test_placeholder_and_skip(self):
         md = self.render(P("Header", "Running head"), Placeholder("table", "Table 3"), P("Body", "x"))
         self.assertEqual(md, "<!-- fm2md: table not converted: Table 3 -->\n\nx\n")
+
+    def test_table_with_title_row_and_heading(self):
+        def cell(*paras, hidden=False):
+            return TableCell([P("CellBody", x) if isinstance(x, str) else x for x in paras], 1, hidden)
+
+        table = Table(
+            [
+                [cell("Limits"), cell(hidden=True)],  # one cell across the table: its title
+                [cell("Name"), cell("Value")],
+                [cell("a|b", "second para"), cell(P("CellBody", ("big", "Bold")))],
+                [cell(), cell()],  # empty rows are dropped
+            ],
+            heading_rows=2,
+        )
+        md = self.render(table)
+        self.assertEqual(md, "**Limits**\n\n| Name | Value |\n| --- | --- |\n| a\\|b<br>second para | **big** |\n")
+
+    def test_table_without_heading_gets_an_empty_header(self):
+        table = Table([[TableCell([P("CellBody", "x")]), TableCell([P("CellBody", "y")])]])
+        self.assertEqual(self.render(table), "|  |  |\n| --- | --- |\n| x | y |\n")
+
+    def test_note_placeholder(self):
+        self.assertEqual(self.render(Placeholder("note", "something to know")), "<!-- fm2md: something to know -->\n")
 
     def test_inline_code_containing_backticks(self):
         md = self.render(P("Body", ("a`b", "Code")))

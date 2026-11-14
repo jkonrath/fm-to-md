@@ -230,10 +230,27 @@ def _plausible_start(pre: bytes) -> bool:
     return not pre or parse_segment_header(pre) is not None or _CELL_END_RE.search(pre) is not None
 
 
+def line_prefix(data: bytes) -> tuple[int, int]:
+    """The two bytes that start this file's line records.
+
+    They follow the version, but not strictly: some files whose signature
+    says 10.0 use the 9.0 prefix. For FM9+ the more common of the two wins.
+    """
+    major = major_version(data)
+    default = _PREFIX.get(major, _PREFIX[12])
+    if default[0] == 0:
+        return default
+    counts = {
+        p: len(re.findall(re.escape(bytes(p)) + b"[" + re.escape(_FLAGS_HI) + b"][\x20-\x6f]", data))
+        for p in {default, _PREFIX[9], _PREFIX[12]}
+    }
+    best = max(counts, key=lambda p: counts[p])
+    return best if counts[best] > 2 * counts[default] else default
+
+
 def iter_lines(data: bytes):
     """Yield (Line, gap before it) for each text-line record, in storage order."""
-    major = major_version(data)
-    p1, p2 = _PREFIX.get(major, _PREFIX[12])
+    p1, p2 = line_prefix(data)
     pat = re.compile(
         re.escape(bytes([p1])) + b"[" + re.escape(bytes([p2, p2 | _P2_EXTRA])) + b"]"
         b"([" + re.escape(_FLAGS_HI) + b"])(.)(.)",
@@ -323,6 +340,8 @@ def flow_chains(segs: list[Segment]) -> list[list[Segment]]:
     pieces the walk could not join.
     """
     todo = [s for s in segs if s.is_main_flow]
+    if not todo:  # e.g. a one-page file whose only text frame has another object type
+        todo = [s for s in segs if s.seq is not None and s.table is None]
     by_seq: dict[int, list[Segment]] = {}
     for s in todo:
         by_seq.setdefault(s.seq, []).append(s)
