@@ -38,11 +38,6 @@ _OBJ_TYPES = rb"\x02\x06\x07\x08\x0e\x11\x12\x1b"
 _OBJ_RE = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([" + _OBJ_TYPES + rb"])", re.S)
 _OBJ_RE7 = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([\x03" + _OBJ_TYPES + rb"])", re.S)
 _INT = rb"(?:[\x80-\xbf].|[\x00-\x7f])"
-_TAILS = [
-    re.compile(rb"\x01[\x00-\x0f]\x00\x00\x00$"),
-    re.compile(rb"\x01\x00\x00\x01" + _INT + rb"\x00$", re.S),
-    re.compile(rb"\x01\x00\x00\x01" + _INT + rb"\x01" + _INT + rb"$", re.S),
-]
 # Table cell segment header: 05 10|14 <table> <n> 00 [<row> <column>]
 _CELL_RE = re.compile(rb"\x05[\x10\x14](" + _INT + rb")" + _INT + rb"\x00", re.S)
 
@@ -126,24 +121,49 @@ def parse_line_header(h: bytes) -> dict[str, int] | None:
 
 
 def line_header_len(gap: bytes) -> int:
-    """Length of the line header at the end of ``gap`` (0 if none); the longest that parses wins."""
-    best = 0
-    for k in range(1, min(len(gap), 16) + 1):
-        if parse_line_header(gap[-k:]) is not None:
-            best = k
-    return best
+    """Length of the line header at the end of ``gap`` (0 if none).
+
+    The longest reading that parses wins, unless a shorter one leaves a
+    segment header right before it: the integer lists that end a segment
+    header can otherwise be mistaken for header fields.
+    """
+    ks = [k for k in range(1, min(len(gap), 16) + 1) if parse_line_header(gap[-k:]) is not None]
+    if not ks:
+        return 0
+    if len(gap) > 20 and len(ks) > 1:
+        for k in reversed(ks):
+            if segment_header(gap[: len(gap) - k]) is not None:
+                return k
+    return ks[-1]
+
+
+def _tail_ok(pre: bytes, i: int) -> bool:
+    """True if ``pre[i:]`` is a segment-header tail: one small byte, then three counted lists of integers."""
+    if i >= len(pre) or pre[i] > 0x0F:
+        return False
+    i += 1
+    for _ in range(3):
+        if i >= len(pre) or pre[i] > 0x7F:
+            return False
+        n = pre[i]
+        i += 1
+        for _ in range(n):
+            r = read_int(pre, i)
+            if r is None:
+                return False
+            i = r[1]
+    return i == len(pre)
 
 
 def segment_header(pre: bytes) -> tuple[int, int] | None:
     """(frame, seq) from the bytes before a segment's first line, if present.
 
-    Layout: ``00 <link1> <link2> <frame> <seq> 01`` and a short tail.
+    Layout: ``00 <link1> <link2> <frame> <seq> 01 <tail>``. The tail is one
+    small byte and three counted lists of integers (often all empty).
     """
-    for tail in _TAILS:
-        m = tail.search(pre)
-        if not m:
+    for end in range(len(pre) - 5, max(4, len(pre) - 400), -1):
+        if pre[end] != 0x01 or not _tail_ok(pre, end + 1):
             continue
-        end = m.start()
         for k in range(4, 9):
             st = end - k
             if st < 1:
@@ -253,9 +273,64 @@ def segments(data: bytes) -> list[Segment]:
     return segs
 
 
+SEQ_WRAP = 127  # sequence numbers run 1..127 and then start again at 1
+
+
 def main_flow(segs: list[Segment]) -> list[Segment]:
-    """Main-flow segments in reading order (sorted by sequence number)."""
-    return sorted((s for s in segs if s.is_main_flow), key=lambda s: s.seq)
+    """Main-flow segments in reading order.
+
+    Segments are numbered 1, 2, 3... along the flow, but the number wraps
+    after 127, so long documents reuse numbers. The walk follows the numbers
+    and uses the text frame to pick between segments with the same number:
+    a frame's segments are consecutive, and a new frame starts where the
+    previous one stopped. The longest chain comes first.
+    """
+    todo = [s for s in segs if s.is_main_flow]
+    by_seq: dict[int, list[Segment]] = {}
+    for s in todo:
+        by_seq.setdefault(s.seq, []).append(s)
+    frame_seqs: dict[int | None, set[int]] = {}
+    for s in todo:
+        frame_seqs.setdefault(s.frame, set()).add(s.seq)
+
+    def prev_seq(n: int) -> int:
+        return SEQ_WRAP if n == 1 else n - 1
+
+    def starts_frame(s: Segment) -> bool:
+        return prev_seq(s.seq) not in frame_seqs.get(s.frame, ())
+
+    used: set[int] = set()
+
+    def pick(cur: Segment) -> Segment | None:
+        # Look a few numbers ahead to tolerate segments whose header wasn't
+        # recognised: first within the same frame, then at the start of another.
+        for same_frame in (True, False):
+            n = cur.seq
+            for _ in range(4):
+                n = n % SEQ_WRAP + 1
+                cands = [c for c in by_seq.get(n, ()) if id(c) not in used]
+                if same_frame:
+                    cands = [c for c in cands if c.frame == cur.frame]
+                else:
+                    cands = [c for c in cands if starts_frame(c)]
+                if cands:
+                    later = [c for c in cands if (c.frame or 0) > (cur.frame or 0)]
+                    return min(later or cands, key=lambda c: c.frame or 0)
+        return None
+
+    chains: list[list[Segment]] = []
+    starts = sorted(todo, key=lambda s: (not (s.seq == 1 and starts_frame(s)), s.seq, s.offset))
+    for start in starts:
+        if id(start) in used:
+            continue
+        chain, cur = [], start
+        while cur is not None:
+            used.add(id(cur))
+            chain.append(cur)
+            cur = pick(cur)
+        chains.append(chain)
+    chains.sort(key=len, reverse=True)
+    return [s for chain in chains for s in chain]
 
 
 # ----- inline text ---------------------------------------------------------
