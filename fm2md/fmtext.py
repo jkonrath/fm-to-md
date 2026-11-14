@@ -39,7 +39,7 @@ _OBJ_RE = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([" + _OBJ_TYPES + rb"]
 _OBJ_RE7 = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([\x03" + _OBJ_TYPES + rb"])", re.S)
 _INT = rb"(?:[\x80-\xbf].|[\x00-\x7f])"
 # Table cell segment header: 05 10|14 <table> <n> 00 [<row> <column>]
-_CELL_RE = re.compile(rb"\x05[\x10\x14](" + _INT + rb")" + _INT + rb"\x00", re.S)
+_CELL_END_RE = re.compile(rb"\x05[\x10\x14](" + _INT + rb")" + _INT + rb"\x00(" + _INT + rb")(.)$", re.S)
 
 # Paragraph and character format records start with this block.
 _FORMAT_RE = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x01]\x00\x00[\x00-\x0f]\x00\x00\x00\x00", re.S)
@@ -124,45 +124,65 @@ def line_header_len(gap: bytes) -> int:
     """Length of the line header at the end of ``gap`` (0 if none).
 
     The longest reading that parses wins, unless a shorter one leaves a
-    segment header right before it: the integer lists that end a segment
-    header can otherwise be mistaken for header fields.
+    segment or table-cell header right before it: the last bytes of those
+    headers can otherwise be mistaken for header fields.
     """
     ks = [k for k in range(1, min(len(gap), 16) + 1) if parse_line_header(gap[-k:]) is not None]
     if not ks:
         return 0
     if len(gap) > 20 and len(ks) > 1:
         for k in reversed(ks):
-            if segment_header(gap[: len(gap) - k]) is not None:
+            rest = gap[: len(gap) - k]
+            if _CELL_END_RE.search(rest) is not None or parse_segment_header(rest) is not None:
                 return k
     return ks[-1]
 
 
-def _tail_ok(pre: bytes, i: int) -> bool:
-    """True if ``pre[i:]`` is a segment-header tail: one small byte, then three counted lists of integers."""
+@dataclass
+class SegHeader:
+    """A segment header: ``00 <link1> <link2> <frame> <seq> 01 <kind> <list> <list> <list>``."""
+
+    links: tuple[int, int]
+    frame: int
+    seq: int
+    kind: int
+    lists: list[list[int]]
+
+
+def _tail(pre: bytes, i: int) -> tuple[int, list[list[int]]] | None:
+    """Parse a segment-header tail at ``pre[i:]``: one small byte, then three counted lists of integers."""
     if i >= len(pre) or pre[i] > 0x0F:
-        return False
+        return None
+    kind = pre[i]
     i += 1
+    lists: list[list[int]] = []
     for _ in range(3):
         if i >= len(pre) or pre[i] > 0x7F:
-            return False
+            return None
         n = pre[i]
         i += 1
+        items = []
         for _ in range(n):
             r = read_int(pre, i)
             if r is None:
-                return False
+                return None
+            items.append(r[0])
             i = r[1]
-    return i == len(pre)
+        lists.append(items)
+    return (kind, lists) if i == len(pre) else None
 
 
-def segment_header(pre: bytes) -> tuple[int, int] | None:
-    """(frame, seq) from the bytes before a segment's first line, if present.
+def parse_segment_header(pre: bytes) -> SegHeader | None:
+    """The segment header at the end of ``pre`` (the bytes before a segment's first line), if present.
 
-    Layout: ``00 <link1> <link2> <frame> <seq> 01 <tail>``. The tail is one
-    small byte and three counted lists of integers (often all empty).
+    The three lists are often empty. In a body segment the second and third
+    hold the first-cell IDs of the table rows anchored in the segment.
     """
     for end in range(len(pre) - 5, max(4, len(pre) - 400), -1):
-        if pre[end] != 0x01 or not _tail_ok(pre, end + 1):
+        if pre[end] != 0x01:
+            continue
+        tail = _tail(pre, end + 1)
+        if tail is None:
             continue
         for k in range(4, 9):
             st = end - k
@@ -177,8 +197,14 @@ def segment_header(pre: bytes) -> tuple[int, int] | None:
                 i = r[1]
             links_zero = vals[:2] == [0, 0] if len(vals) == 4 else False
             if len(vals) == 4 and i == end and (pre[st - 1] == 0 or links_zero) and vals[2] > 0 and vals[3] > 0:
-                return vals[2], vals[3]
+                return SegHeader((vals[0], vals[1]), vals[2], vals[3], tail[0], tail[1])
     return None
+
+
+def segment_header(pre: bytes) -> tuple[int, int] | None:
+    """(frame, seq) from the bytes before a segment's first line, if present."""
+    h = parse_segment_header(pre)
+    return (h.frame, h.seq) if h else None
 
 
 @dataclass
@@ -194,12 +220,11 @@ class Line:
         return bool(self.flags & PARA_START)
 
 
-_CELL_END_RE = re.compile(rb"\x05[\x10\x14]" + _INT + _INT + rb"\x00" + _INT + _INT + rb"$", re.S)
 
 
 def _plausible_start(pre: bytes) -> bool:
     """FM7/8 check: a line follows the previous line directly, a segment header, or a cell header."""
-    return not pre or segment_header(pre) is not None or _CELL_END_RE.search(pre) is not None
+    return not pre or parse_segment_header(pre) is not None or _CELL_END_RE.search(pre) is not None
 
 
 def iter_lines(data: bytes):
@@ -239,7 +264,10 @@ class Segment:
     frame: int | None = None
     seq: int | None = None
     obj_type: int | None = None
-    table: int | None = None  # table ID when this is a table cell
+    table: int | None = None  # table (page chunk) ID when this is a table cell
+    row: int | None = None  # row ID, for a table cell
+    col: int | None = None  # column index, for a table cell
+    listed: list[int] = field(default_factory=list)  # IDs from the header's lists (anchored table rows)
     lines: list[Line] = field(default_factory=list)
 
     @property
@@ -257,17 +285,16 @@ def segments(data: bytes) -> list[Segment]:
         if len(pre) > 20:
             for obj in obj_re.finditer(pre):
                 pass
-        hdr = segment_header(pre)
-        if hdr or obj or cur is None or len(pre) > 96:
+        hdr = parse_segment_header(pre)
+        if hdr or obj or cur is None or len(pre) > 96 or _CELL_END_RE.search(pre):
             cur = Segment(line.offset, obj_type=obj.group(1)[0] if obj else None)
             if hdr:
-                cur.frame, cur.seq = hdr
-            if obj:
-                cell = None
-                for cell in _CELL_RE.finditer(pre, obj.end()):
-                    pass
-                if cell and obj.group(1)[0] in (OBJ_CELL, OBJ_TEXT7):
-                    cur.table = read_int(cell.group(1), 0)[0]
+                cur.frame, cur.seq = hdr.frame, hdr.seq
+                cur.listed = list(dict.fromkeys(hdr.lists[0] + hdr.lists[1]))
+            cell = _CELL_END_RE.search(pre)
+            if cell:  # the object type before a cell varies, so the cell header decides
+                cur.table = read_int(cell.group(1), 0)[0]
+                cur.row, cur.col = read_int(cell.group(2), 0)[0], cell.group(3)[0]
             segs.append(cur)
         cur.lines.append(line)
     return segs
@@ -277,13 +304,19 @@ SEQ_WRAP = 127  # sequence numbers run 1..127 and then start again at 1
 
 
 def main_flow(segs: list[Segment]) -> list[Segment]:
-    """Main-flow segments in reading order.
+    """Main-flow segments in reading order (all chains, the main one first)."""
+    return [s for chain in flow_chains(segs) for s in chain]
+
+
+def flow_chains(segs: list[Segment]) -> list[list[Segment]]:
+    """Chains of main-flow segments, each in reading order; the one with most text first.
 
     Segments are numbered 1, 2, 3... along the flow, but the number wraps
     after 127, so long documents reuse numbers. The walk follows the numbers
     and uses the text frame to pick between segments with the same number:
     a frame's segments are consecutive, and a new frame starts where the
-    previous one stopped. The longest chain comes first.
+    previous one stopped. Other chains are other flows (reference pages) or
+    pieces the walk could not join.
     """
     todo = [s for s in segs if s.is_main_flow]
     by_seq: dict[int, list[Segment]] = {}
@@ -330,8 +363,8 @@ def main_flow(segs: list[Segment]) -> list[Segment]:
             chain.append(cur)
             cur = pick(cur)
         chains.append(chain)
-    chains.sort(key=len, reverse=True)
-    return [s for chain in chains for s in chain]
+    chains.sort(key=lambda chain: sum(len(line.raw) for s in chain for line in s.lines), reverse=True)
+    return chains
 
 
 # ----- inline text ---------------------------------------------------------
@@ -402,13 +435,13 @@ class RawParagraph:
         return count.most_common(1)[0][0]
 
 
-def paragraphs(data: bytes) -> list[RawParagraph]:
-    """Main-flow paragraphs in reading order, with font runs."""
-    enc = text_encoding(major_version(data))
-    segs = segments(data)
-    # Line headers are delta-coded against the previous line's header in storage
-    # order: a missing font field means "same font as the last header said",
-    # regardless of font changes inside the previous line's text.
+def _font_at(segs: list[Segment]) -> dict[int, int | None]:
+    """Font at the start of each line (keyed by line offset).
+
+    Line headers are delta-coded against the previous line's header in storage
+    order: a missing font field means "same font as the last header said",
+    regardless of font changes inside the previous line's text.
+    """
     font_at: dict[int, int | None] = {}
     font = None
     for seg in segs:
@@ -416,24 +449,199 @@ def paragraphs(data: bytes) -> list[RawParagraph]:
             if line.font is not None:
                 font = line.font
             font_at[line.offset] = font
-    out: list[RawParagraph] = []
-    for seg in main_flow(segs):
-        for line in seg.lines:
-            if line.starts_paragraph or not out:
-                out.append(RawParagraph(line.para))
-            runs, _ = decode_runs(line.raw, font_at[line.offset], enc)
-            para = out[-1]
-            for text, f in runs:
-                if para.runs and para.runs[-1][1] == f:
-                    para.runs[-1] = (para.runs[-1][0] + text, f)
-                else:
-                    para.runs.append((text, f))
-    return out
+    return font_at
+
+
+def _add_line(out: list[RawParagraph], line: Line, font: int | None, enc: str) -> RawParagraph:
+    if line.starts_paragraph or not out:
+        out.append(RawParagraph(line.para))
+    runs, _ = decode_runs(line.raw, font, enc)
+    para = out[-1]
+    for text, f in runs:
+        if para.runs and para.runs[-1][1] == f:
+            para.runs[-1] = (para.runs[-1][0] + text, f)
+        else:
+            para.runs.append((text, f))
+    return para
+
+
+def paragraphs(data: bytes) -> list[RawParagraph]:
+    """Main-flow paragraphs in reading order, with font runs (tables left out)."""
+    return [item for item in flow_items(data) if isinstance(item, RawParagraph)]
 
 
 def table_cell_count(data: bytes) -> int:
-    """Number of table-cell segments (tables aren't converted yet)."""
+    """Number of table-cell segments."""
     return sum(1 for s in segments(data) if s.table is not None)
+
+
+# ----- tables ------------------------------------------------------------------
+#
+# A table's rows are records in a linked list. Each row names its cells; a
+# cell's text is a small segment whose header gives (table chunk, row, column).
+# The "table" number in a cell header is one page's piece of the table, so a
+# table that runs over a page break has several; the row record's group number
+# is the same for the whole table.
+
+_ROW_RE = re.compile(
+    rb"\x01(" + _INT + rb")(" + _INT + rb")(" + _INT + rb")(" + _INT + rb")\x00\x00\x00..\x00(.)(.)\x00(?=[\x01-\x07])",
+    re.S,
+)
+_ROW_CELL_RE = re.compile(rb"[\x01-\x07](" + _INT + rb")(" + _INT + rb")(.)\x00(.)(.)(.)", re.S)
+_ANCHOR_RE = re.compile(rb"\x1c[\x02\x03]\xc0(.)\x1c", re.S)
+
+
+@dataclass
+class RowCell:
+    cell_id: int
+    col: int
+    colspan: int
+    hidden: bool  # covered by a neighbouring cell that spans rows or columns
+
+
+@dataclass
+class RowRecord:
+    group: int  # the table this row belongs to
+    row: int
+    prev: int
+    next: int
+    table: int  # the page chunk, as in the cell headers
+    heading: bool
+    cells: list[RowCell]
+    offset: int = 0
+
+
+def table_rows(data: bytes) -> list[RowRecord]:
+    """Table row records, in storage order."""
+    out: list[RowRecord] = []
+    for m in _ROW_RE.finditer(data):
+        n = m.group(6)[0]
+        if not 1 <= n <= 80:
+            continue
+        i, cells, rows = m.end(), [], set()
+        for _ in range(n):
+            e = _ROW_CELL_RE.match(data, i)
+            if not e:
+                break
+            rows.add(read_int(e.group(2), 0)[0])
+            cells.append(RowCell(read_int(e.group(1), 0)[0], e.group(5)[0], e.group(6)[0], bool(e.group(4)[0])))
+            i = e.end()
+        if len(cells) != n or len(rows) != 1 or [c.col for c in cells] != list(range(n)):
+            continue
+        group, prev, nxt, table = (read_int(m.group(k), 0)[0] for k in (1, 2, 3, 4))
+        out.append(RowRecord(group, rows.pop(), prev, nxt, table, m.group(5)[0] == 0, cells, m.start()))
+    return out
+
+
+@dataclass
+class RawCell:
+    paragraphs: list[RawParagraph]
+    colspan: int = 1
+    hidden: bool = False
+
+
+@dataclass
+class RawTable:
+    group: int
+    rows: list[list[RawCell]] = field(default_factory=list)
+    heading_rows: int = 0  # how many leading rows are heading (or title) rows
+
+
+def _chain(rows: list[RowRecord]) -> list[RowRecord]:
+    """One table's rows in order: follow the next links from the row with no previous row."""
+    by_row = {r.row: r for r in rows}
+    heads = [r for r in rows if r.prev not in by_row]
+    if len(by_row) != len(rows) or len(heads) != 1:
+        return rows  # links don't resolve: keep storage order
+    out, seen, cur = [], set(), heads[0]
+    while cur is not None and cur.row not in seen:
+        seen.add(cur.row)
+        out.append(cur)
+        cur = by_row.get(cur.next)
+    return out if len(out) == len(rows) else rows
+
+
+def flow_items(data: bytes) -> list[RawParagraph | RawTable]:
+    """Main-flow paragraphs and tables in reading order.
+
+    FM9+: a body segment's header lists the rows of the tables anchored in
+    it, so a table goes after the paragraph in that segment that holds an
+    anchor (or at the end of the segment). FM7: the anchor's number is the
+    table's group number (hypothesis, one sample).
+    """
+    major = major_version(data)
+    enc = text_encoding(major)
+    segs = segments(data)
+    font_at = _font_at(segs)
+
+    groups: dict[int, list[RowRecord]] = {}
+    owners: dict[int, list[int]] = {}  # first-cell ID -> groups (IDs can repeat between tables)
+    for r in table_rows(data):
+        groups.setdefault(r.group, []).append(r)
+        owners.setdefault(r.cells[0].cell_id, []).append(r.group)
+    cells: dict[tuple[int, int, int], Segment] = {}
+    for seg in segs:
+        if seg.table is not None and seg.row is not None:
+            cells.setdefault((seg.table, seg.row, seg.col), seg)
+
+    def build(group: int) -> RawTable:
+        table = RawTable(group)
+        heading = True
+        chunks = sorted({r.table for r in groups[group]})
+        for r in _chain(groups[group]):
+            row = []
+            for c in r.cells:
+                paras: list[RawParagraph] = []
+                seg = cells.get((r.table, r.row, c.col))
+                if seg is None:  # the row moved to another page's piece of the table
+                    seg = next((cells[k] for t in chunks if (k := (t, r.row, c.col)) in cells), None)
+                for line in seg.lines if seg else ():
+                    _add_line(paras, line, font_at[line.offset], enc)
+                row.append(RawCell([p for p in paras if p.text.strip()], c.colspan, c.hidden))
+            heading = heading and r.heading
+            if heading:
+                table.heading_rows += 1
+            table.rows.append(row)
+        return table
+
+    def listed_groups(seg: Segment) -> list[int]:
+        votes: Counter[int] = Counter(g for i in seg.listed for g in owners.get(i, ()))
+        out = []
+        for i in seg.listed:
+            cands = owners.get(i)
+            if cands:
+                g = max(cands, key=lambda g: votes[g])
+                # One stray hit on a long table is an ID that two tables share, not an anchor.
+                if g not in out and votes[g] >= min(2, len(groups[g])):
+                    out.append(g)
+        return out
+
+    out: list[RawParagraph | RawTable] = []
+    placed: set[int] = set()
+    last_para: RawParagraph | None = None
+    chains = flow_chains(segs)
+    # Tables anchored in small side flows are FrameMaker's reference-page tables: leave them out.
+    with_tables = {id(s) for n, chain in enumerate(chains) if n == 0 or len(chain) >= 3 for s in chain}
+    for seg in (s for chain in chains for s in chain):
+        pending = [g for g in listed_groups(seg) if g not in placed] if id(seg) in with_tables else []
+        after: RawParagraph | None = None  # last paragraph of this segment with an anchor
+        for line in seg.lines:
+            paras = [last_para] if last_para is not None else []
+            para = _add_line(paras, line, font_at[line.offset], enc)
+            if para is not last_para:
+                out.append(para)
+                last_para = para
+            anchors = [m.group(1)[0] for m in _ANCHOR_RE.finditer(line.raw)]
+            if anchors:
+                after = para
+                if major < 8 and id(seg) in with_tables:
+                    pending += [a for a in anchors if a in groups and a not in placed and a not in pending]
+        if pending:
+            placed.update(pending)
+            tables = [build(g) for g in pending]
+            at = next((i for i, item in enumerate(out) if item is after), len(out) - 1) + 1 if after else len(out)
+            out[at:at] = tables
+    return out
 
 
 # ----- formats ---------------------------------------------------------------
