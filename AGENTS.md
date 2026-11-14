@@ -7,11 +7,14 @@ Read this file before making changes, and keep it current as you work.
 
 Proof of concept, in Phase 2 (text extraction). `convert` writes Markdown
 for FM 7 to 12 documents and books (FM7 without character formatting yet): main-flow text in reading order (about
-93% of paragraphs in order on the FM10 samples), with character-format runs.
+99% of paragraphs in order on the FM10 samples), with character-format runs,
+and tables as pipe tables (most at their place in the text, the rest at the
+end of the file). `--variables` overrides stale variable text from shared
+variable files; `--images` saves embedded images.
 Paragraph tags are **guessed** from each paragraph's main font, because the
 paragraph-to-format link is not decoded yet; character runs are named
-`font-XX` until their names are decoded. Tables, anchored frames and other
-objects are skipped. See FORMAT_NOTES.md. The plan, constraints and phases
+`font-XX` until their names are decoded. Anchored frames are skipped and
+images are not placed in the text. See FORMAT_NOTES.md. The plan, constraints and phases
 come from Jon's handoff doc ("FrameMaker to Markdown Converter: Handoff").
 
 ## Purpose
@@ -56,9 +59,10 @@ supplying the tag → Markdown mapping. Details and rationale:
 [.claude/docs/architecture.md](.claude/docs/architecture.md).
 
 - **Decoding:** `fm2md/fmtext.py` holds all binary text decoding: line
-  records and their delta-coded headers, segments and reading order, table
-  cells (kept out of the main flow), inline escapes and font runs, and
-  paragraph format records. Each rule there is described in
+  records and their delta-coded headers, segment headers and reading order
+  (`flow_chains`), tables (`table_rows`, `flow_items`), variable
+  definitions and replacement, embedded images, inline escapes and font
+  runs, and paragraph format records. Each rule there is described in
   FORMAT_NOTES.md; keep the two in step.
 - **Tag naming (provisional):** `reader.py` names a paragraph with
   `TagGuesser`, which matches the paragraph's main font against the
@@ -139,6 +143,20 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-14:** Tables, variables, images, insets and reading order,
+  from the existing samples. Segment sequence numbers wrap at 127, so the
+  flow is now walked (`flow_chains`) instead of sorted; the segment header
+  is parsed in general form (three integer lists); a line-header length
+  that leaves a header before it is preferred. Reading order on the FM10
+  samples: 99.1% (the scorer also handles repeated text now). Tables: row
+  records and cell headers decoded, rendered as pipe tables with title row
+  and heading rows; placed from the row IDs in body segment headers (129
+  of 164 in set B), otherwise appended with a note. Variables: definitions
+  decoded, `convert --variables` replaces stale text. Images:
+  `convert --images` saves embedded TIFF/PNG. Text insets need no code:
+  the stored copy is complete. Still open: anchor-to-object lookup, the
+  paragraph-to-format link, FM7 inline fonts.
 
 - **2026-11-14:** FM7 support, from Jon's controlled reference document.
   FM7 line records start `00 00`, so `iter_lines` now checks FM7/8

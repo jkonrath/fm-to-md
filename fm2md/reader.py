@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 
 from fm2md import fmtext
-from fm2md.model import Document, Paragraph, Run
+from fm2md.model import Document, Paragraph, Placeholder, Run, Table, TableCell
 from fm2md.signature import NotFrameMakerError, parse_signature
 
 log = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ def font_tag(font: int | None) -> str:
     return "font-none" if font is None else UNKNOWN_TAG.format(font=font)
 
 
-def read_document(path: str | Path) -> Document:
+def read_document(path: str | Path, variables: dict[str, str] | None = None) -> Document:
     path = Path(path)
     data = path.read_bytes()
     sig = parse_signature(data)
@@ -47,20 +47,33 @@ def read_document(path: str | Path) -> Document:
         raise NotFrameMakerError(f"{path}: unrecognised signature <{sig.keyword} {sig.version}>")
     if sig.major_version is None or sig.major_version < 7:
         raise NotImplementedYetError(f"{path}: FrameMaker {sig.version} files are not supported yet")
-    return decode(data, str(path), sig.version)
+    return decode(data, str(path), sig.version, variables)
 
 
-def decode(data: bytes, source: str = "<data>", version: str = "") -> Document:
-    """Build a Document from the bytes of a binary .fm file."""
+def read_variables(paths: list[str | Path]) -> dict[str, str]:
+    """User variable definitions from shared variable files; later files win."""
+    out: dict[str, str] = {}
+    for path in paths:
+        try:
+            out.update(fmtext.user_variables(Path(path).read_bytes()))
+        except fmtext.FormatError as e:
+            raise NotFrameMakerError(f"{path}: {e}") from e
+    return out
+
+
+def decode(data: bytes, source: str = "<data>", version: str = "", variables: dict[str, str] | None = None) -> Document:
+    """Build a Document from the bytes of a binary .fm file.
+
+    ``variables`` (name to text) override the variable text stored in the file.
+    """
     try:
-        raw_paras = fmtext.paragraphs(data)
+        items = fmtext.flow_items(data, variables)
         guesser = fmtext.TagGuesser.from_data(data)
     except fmtext.FormatError as e:
         raise NotFrameMakerError(f"{source}: {e}") from e
     doc = Document(source=source, version=version)
-    for rp in raw_paras:
-        if not rp.text.strip():
-            continue
+
+    def paragraph(rp: fmtext.RawParagraph) -> Paragraph:
         font = rp.main_font()
         tag = guesser.guess(font)
         if tag:
@@ -78,8 +91,26 @@ def decode(data: bytes, source: str = "<data>", version: str = "") -> Document:
             if char:
                 doc.tag_notes.setdefault(char, "character font, name not decoded yet")
             runs.append(Run(text, char))
-        doc.blocks.append(Paragraph(tag, runs))
-    cells = fmtext.table_cell_count(data)
-    if cells:
-        log.info("%s: %d table cells skipped (tables are not converted yet)", source, cells)
+        return Paragraph(tag, runs)
+
+    tables = unplaced = 0
+    for item in items:
+        if isinstance(item, fmtext.RawTable):
+            rows = [
+                [TableCell([paragraph(p) for p in c.paragraphs], c.colspan, c.hidden) for c in row]
+                for row in item.rows
+            ]
+            if any(c.paragraphs for row in rows for c in row):
+                if not item.anchored:
+                    unplaced += 1
+                    doc.blocks.append(Placeholder("note", "the place of the next table in the text is unknown"))
+                doc.blocks.append(Table(rows, item.heading_rows))
+                tables += 1
+        elif item.text.strip():
+            doc.blocks.append(paragraph(item))
+    doc.images = fmtext.embedded_images(data)
+    if tables:
+        log.info("%s: %d tables converted", source, tables)
+    if unplaced:
+        log.warning("%s: %d tables put at the end (their place in the text is unknown)", source, unplaced)
     return doc

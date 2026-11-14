@@ -113,7 +113,8 @@ Text is stored **one laid-out line at a time**. Each line record is:
 <mask> <fields…>  <P1 P2> <flags-hi> <flags> <len> <len bytes of text>
 ```
 
-- `P1 P2` is `40 01` in 10.0 and 12.0, `40 00` in 9.0, and `00 00` in 7.0.
+- `P1 P2` is `40 01` in 10.0 and 12.0, `40 00` in 9.0 (and in some 10.0
+  files), and `00 00` in 7.0.
   `P2` can also have bit `0x10` set (`40 11`); generated TOC entries all
   do. Missing that form dropped every line of a generated list.
 - `flags-hi` is usually `02`; `00`, `20`, `22`, `40` and `42` also occur.
@@ -158,7 +159,7 @@ set B text lines:
 | `1b 02 70 1b` | ~400 | back to the paragraph's default font (hypothesis) |
 | `1b 00 XX YY 1b` | ~1,500 | font change with a 2-byte value in another index space; not decoded |
 | `1b 03 c0 XX 1b` | ~400 | not decoded |
-| `1c 02 c0 XX 1c` | ~3,200 | anchor at heading starts (markers or xref targets) |
+| `1c 02 c0 XX 1c` | ~3,200 | anchor: marker, table anchor, or one end of a variable or cross-reference |
 | `1c 00 XX YY 1c` | ~1,300 | object reference, for example each generated TOC entry's hypertext link |
 | `1c 03 c0 XX 1c`, `1c 04 b0 XX 1c` | ~1,200 | not decoded |
 
@@ -170,25 +171,43 @@ Paragraphs are not stored in reading order, but they are stored in
 **segments**, and each segment carries a sequence number.
 
 - A segment starts with a header just before its first line record:
-  `00 <link1> <link2> <frame> <seq> 01 <x> 00 00 00` (compact integers;
-  `link1` and `link2` are usually 0), or with the tail
-  `01 00 00 01 <int> 00` instead of `01 <x> 00 00 00`.
+
+  ```
+  <p> <p> <link1> <link2> <frame> <seq> 01 <kind> <list> <list> <list>
+  ```
+
+  All compact integers. `<p> <p>` is one value twice, usually `00 00`.
+  Each `<list>` is a count followed by that many integers; all three are
+  often empty, which gives the short tails seen first (`01 05 00 00 00`).
+  `<kind>` is `00` for ordinary text and `05` for one-paragraph pieces such
+  as headings.
 - `<frame>` is shared by the segments on one page (probably the text frame);
   `<seq>` numbers the segments of the main flow 1, 2, 3, … in reading order.
-- Table cells and other small flows have their own segments with `seq` 1.
-- **Sorting main-flow segments by `seq` gives reading order.** Lines inside
-  a segment are already in order.
-
-- Header tails seen after `01`: `<x> 00 00 00`, `00 00 01 <int> 00`, and
-  `00 00 01 <int> 01 <int>`. When `link1` and `link2` are 0 the byte
-  before them need not be 0.
-- **Table cells** start with an object record of type `0x12` and, instead
-  of a sequence number, a cell header `05 10|14 <table ID> <int> 00 …`
-  (probably followed by row and column). They are not part of the main
-  flow. Any gap that holds an object record starts a new segment, which
-  keeps cell text out of the paragraph stored before it.
+- **`<seq>` wraps: after 127 comes 1 again.** A long chapter reuses the
+  numbers several times, so sorting by `seq` interleaves its parts. The
+  converter walks the numbers instead and uses `<frame>` to choose between
+  segments with the same number: a frame's segments are consecutive, and
+  the next frame starts where the last one stopped (`flow_chains`).
+- **Numbers can be missing.** A table's rows take segment numbers too, and
+  a page filled by a table has a segment with no text lines, so the walk
+  tolerates gaps (up to 30 when it moves to another frame).
+- **The end of a header can look like a line header.** The integer lists,
+  and a cell header's row and column bytes, can parse as line-header
+  fields (row 0x1F reads as a mask). When several line-header lengths
+  parse, the one that leaves a segment or cell header before it wins.
+- Lines inside a segment are already in order.
+- **The line prefix follows the file, not the signature.** One 10.0 file in
+  set B uses the 9.0 prefix `40 00` throughout; `line_prefix` counts both
+  and takes the common one.
+- **Table cells** have, instead of a sequence number, a cell header
+  `05 10|14 <chunk> <int> 00 <row> <column>` right before the first line.
+  The object type before a cell varies (0x06, 0x07, 0x08, 0x12 seen), so
+  the cell header alone identifies a cell. See Tables.
 - Reference-page tables (for example FrameMaker's HTML mapping table) are
   stored as cells too.
+- A file with a single short flow can have a text frame with another object
+  type; when no segment passes the main-flow test, any segment with a
+  sequence number is used.
 
 Results with `tools/fmflow.py eval` against PDF text, set B, 10.0 files
 (9 books):
@@ -197,22 +216,98 @@ Results with `tools/fmflow.py eval` against PDF text, set B, 10.0 files
 | --- | --- | --- | --- | --- |
 | 2026-11-14, first pass | 4,564 | 84% | 12% | 4% |
 | 2026-11-14, second pass | 4,055 | 92.7% | 6.5% | 0.9% |
+| 2026-11-14, third pass | 4,178 | 99.1% | 0.1% | 0.7% |
 
 The second pass checks fewer paragraphs because table-cell text no longer
-leaks into the main flow. It also recognises `40 11` lines, the third
-header tail, generalised object records and 5-byte escapes.
+leaks into the main flow. The third pass adds the wrapped sequence numbers,
+the general header tail and the header/line-header ambiguity. It also
+changes the scorer: text that occurs more than once in the PDF (code lines,
+repeated headings) is matched to the first occurrence after the previous
+paragraph, not the first in the book. Most of the earlier "misplaced"
+count was that scoring artifact.
 
 Known gaps:
 
-- Some segments' headers are still missed.
-- Table position: a table's anchor in the body text is not found yet, so
-  tables are skipped (the converter logs how many cells it skipped).
+- A few segments' headers are still missed (15 of about 2,000 body
+  segments in set B).
 - A few paragraphs appear twice (probably hidden conditional text or
   leftover copies); conditions are not decoded yet.
 - Some chapters were edited after their PDF was made, so a few "not in PDF"
   paragraphs are real text, not errors.
-- 9.0 files parse (templates only, no PDF to check against); 7.0 samples
-  are covers with no body text.
+- 9.0 files parse (templates only, no PDF to check against).
+
+## Tables
+
+Checked on set B (10.0) and set C (7.0).
+
+- **Row records.** Each table row is a record:
+
+  ```
+  01 <group> <prev row> <next row> <chunk> 00 00 00 <b> <b> 00 <body> <n> 00
+     then n cell entries:  <type> <cell ID> <row> <rowspan> 00 <hidden> <column> <colspan>
+  ```
+
+  `<group>` numbers the table within the document. `<chunk>` is the piece
+  of the table on one page, the same number as in the cell headers; a
+  table that crosses a page break has several chunks but one group.
+  `<body>` is 0 for heading rows and 1 for body rows. `<type>` is 1 to 3.
+  `<hidden>` is 1 for a cell covered by a neighbour that spans rows or
+  columns. Row order comes from the prev/next links, not from storage
+  order or row numbers.
+- **Row numbers and cell IDs are not unique in a document.** Rows are
+  keyed by (group, row); a cell's text by (chunk, row, column). Small
+  values are sometimes written in the two-byte integer form (`80 54`).
+- **Title row.** A first heading row with one visible cell across the
+  whole table is the table's title (FM7 set C; reference-page tables in
+  set B). It is written as a bold line before the table.
+- **Where a table sits (FM9+).** A body segment's header names rows of the
+  tables anchored in it: its first link and its lists hold the IDs of the
+  rows' first cells. The converter puts such a table after the paragraph
+  in that segment that holds an anchor (`1c 02 c0 XX 1c`), or at the end
+  of the segment. Because IDs repeat, a hit counts only if the ID belongs
+  to one table, is a table's first row, or a second row of the same table
+  is named too. This places 129 of 164 non-reference tables in set B.
+- **Tables no segment names** (35 in set B, 18 of them in one
+  release-notes file) are written at the end of the document after a
+  comment, so their content is kept. FrameMaker's own reference-page
+  tables are recognised by their standard titles and dropped. What links
+  an anchor's number `XX` to its table is still unknown in FM10.
+- **FM7 (set C, one sample):** segment headers list nothing, but the
+  anchor's number equals the table's group number **(hypothesis)**.
+- Tables anchored in small side flows (reference pages) are left out.
+
+## Variables
+
+- **Definitions.** User variables are records `00 01 00 <name> <definition>`
+  (both length-prefixed) in the string tables near the start of the file.
+  System variables are `00 01 <id> 00 <definition>` and cross-reference
+  formats `00 02 00 <name> <definition>`. A definition can contain
+  character-format building blocks (`<Emphasis>`, `<Default ¶ Font>`) and
+  system building blocks (`<$curpagenum>`).
+- **Use in text.** The line holds the variable's resolved text between two
+  anchors (`1c 02 c0 XX 1c` in FM10, `1c 03 c0 XX 1c` in FM7).
+  Cross-references are stored the same way, with their resolved text. So
+  plain conversion already yields resolved variables and cross-references.
+- **Stale values.** Set B's build scripts import definitions from shared
+  variable files before printing. `convert --variables FILE.fm` does the
+  same: a span between two neighbouring anchors whose text equals this
+  document's definition of exactly one user variable is replaced by the
+  shared file's definition. The match is by text because the link from an
+  anchor to its variable is not decoded.
+
+## Embedded images
+
+`=TIFF\n#%v <4-byte big-endian length> <data>\n=EndInset` (also `=PNG`;
+`=FrameVector` is skipped). `convert --images` saves them, without
+duplicates. Which anchored frame an image belongs to, and where that frame
+is anchored, is not decoded, so the Markdown only notes how many were saved.
+
+## Text insets
+
+A title page in set B imports a shared file by path. Its main flow holds
+all 20 long paragraphs of that file, in order, so plain conversion already
+flattens the inset from the stored copy. The inset's own record isn't
+decoded, so a stale copy can't be refreshed from the source file yet.
 
 ## Paragraph and character formats
 
@@ -276,27 +371,12 @@ the PDFs.
   0 byte there.
 - `fm2md/book.py` implements this.
 
-## Variables, cross-references and text insets
+## Cross-reference sources
 
-Early findings, for the design direction (resolve variables and
-cross-references, flatten text insets):
-
-- **Variable definitions** are stored as length-prefixed strings of the form
-  `Name<building blocks or text>` in the early string tables. How a
-  variable is referenced from body text is not decoded yet (probably one of
-  the `1c` escape forms).
-- **Book builds import variables.** The build scripts in set B import
-  variable definitions from shared variable files into each book before
-  printing. A document's stored variable values can be stale, so the
-  converter should read those variable files too.
-- **Cross-reference sources** are stored as strings `<id>: <tag>: <text>`,
-  which already contain the target paragraph's tag and text. Cross-file
-  references store the target file's path (`<c>` form).
-- **Text insets:** a title page in set B points at a shared file by path,
-  and its main flow already holds a copy of the imported text. So
-  flattening an inset may only need the cached copy. The inset's own
-  record isn't decoded yet.
-- Images are embedded between `=TIFF` and `=EndInset` markers.
+Cross-reference sources are stored as strings `<id>: <tag>: <text>`, which
+already contain the target paragraph's tag and text. Cross-file references
+store the target file's path (`<c>` form). The resolved text sits in the
+line (see Variables).
 
 ## FM7 (7.0H) layout
 
@@ -348,10 +428,16 @@ Checked against set C. The structures are the FM10 ones with these changes:
    twice, identical except one paragraph's tag (for example Body changed to
    Heading1); `fmexplore.py diff` then shows where the reference lives.
    Similar pairs would settle character format names (one word given a
-   character tag), variable references, and table anchors.
+   character tag).
 2. Font index to character format name.
-3. Table position in the body text, then table conversion.
-4. Remaining reading-order gaps: missed segment headers, duplicates.
-5. Variable references and the `1b 00` / `1c 00` escape forms.
-6. FM7 inline font values (`1b 00 HH LL`) and the `1c 03` marker values,
-   from the set C variants.
+3. **Anchor number to object.** The number in `1c 02 c0 XX 1c` must lead to
+   the table, anchored frame, marker or variable it stands for. Solving it
+   places the remaining tables and the images, and makes variable
+   replacement exact. Variant pairs: one table added, one anchored frame
+   with an image added, one variable inserted.
+4. Remaining reading-order gaps: missed segment headers, duplicates
+   (probably conditional text).
+5. The `1b 00` / `1c 00` escape forms.
+6. FM7 inline font values (`1b 00 HH LL`), from the set C variants.
+7. Straddled cells are written as empty cells; nested structure in cells
+   (lists) is flattened to `<br>`-separated lines.

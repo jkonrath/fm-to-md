@@ -41,7 +41,24 @@ class Placeholder:
     detail: str = ""
 
 
-Block = Paragraph | Placeholder
+@dataclass
+class TableCell:
+    """One table cell: its paragraphs, and how many columns it spans."""
+
+    paragraphs: list[Paragraph] = field(default_factory=list)
+    colspan: int = 1
+    hidden: bool = False  # covered by a neighbouring cell that spans rows or columns
+
+
+@dataclass
+class Table:
+    """A table: rows of cells. The first ``heading_rows`` rows are heading (or title) rows."""
+
+    rows: list[list[TableCell]] = field(default_factory=list)
+    heading_rows: int = 0
+
+
+Block = Paragraph | Placeholder | Table
 
 
 @dataclass
@@ -51,15 +68,21 @@ class Document:
     blocks: list[Block] = field(default_factory=list)
     # How each tag name was arrived at, for `fm2md tags` (e.g. "guessed from font 32").
     tag_notes: dict[str, str] = field(default_factory=dict)
+    # Embedded images as (file extension, bytes). Their place in the text isn't decoded yet.
+    images: list[tuple[str, bytes]] = field(default_factory=list)
+
+    def paragraphs(self) -> list[Paragraph]:
+        """Every paragraph, including those inside table cells."""
+        out: list[Paragraph] = []
+        for b in self.blocks:
+            if isinstance(b, Paragraph):
+                out.append(b)
+            elif isinstance(b, Table):
+                out.extend(p for row in b.rows for cell in row for p in cell.paragraphs)
+        return out
 
     def paragraph_tags(self) -> set[str]:
-        return {b.tag for b in self.blocks if isinstance(b, Paragraph)}
+        return {p.tag for p in self.paragraphs()}
 
     def char_tags(self) -> set[str]:
-        return {
-            r.char_tag
-            for b in self.blocks
-            if isinstance(b, Paragraph)
-            for r in b.runs
-            if r.char_tag
-        }
+        return {r.char_tag for p in self.paragraphs() for r in p.runs if r.char_tag}

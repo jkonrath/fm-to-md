@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 from fm2md.config import StyleMap
-from fm2md.model import Document, Paragraph, Placeholder, Run
+from fm2md.model import Document, Paragraph, Placeholder, Run, Table, TableCell
 
 _INLINE_ESCAPE_RE = re.compile(r"([\\`*_\[\]<>])")
 _LINE_START_RE = re.compile(r"^(\s*)([#>+-]|(\d+)([.)]))(\s|$)")
@@ -50,6 +50,8 @@ class MarkdownRenderer:
         return f"{lead}{marker}{core}{marker}{trail}" if marker else text
 
     def placeholder(self, block: Placeholder) -> str:
+        if block.kind == "note":
+            return f"<!-- fm2md: {block.detail} -->"
         detail = f": {block.detail}" if block.detail else ""
         return f"<!-- fm2md: {block.kind} not converted{detail} -->"
 
@@ -62,6 +64,38 @@ class MarkdownRenderer:
         while fence in body:
             fence += "`"
         return f"{fence}\n{body}\n{fence}"
+
+    def cell(self, cell: TableCell) -> str:
+        """One table cell on one line: paragraphs joined with <br>, pipes escaped."""
+        parts = []
+        for p in cell.paragraphs:
+            kind = self.styles.paragraph_kind(p.tag)
+            if kind == "skip":
+                continue
+            text = self.inline("code", p.text) if kind == "code" and p.text.strip() else self.runs(p.runs)
+            parts.append(" ".join(text.split()))
+        return "<br>".join(t for t in parts if t).replace("|", "\\|")
+
+    def table(self, table: Table) -> str:
+        """A pipe table. A leading row with a single cell across the table is its title."""
+        rows = list(table.rows)
+        heading_rows = table.heading_rows
+        out: list[str] = []
+        while rows and heading_rows and len(rows[0]) > 1 and sum(1 for c in rows[0] if not c.hidden) == 1:
+            title = self.cell(next(c for c in rows[0] if not c.hidden))
+            if title:
+                out.append(f"**{title}**")
+            rows, heading_rows = rows[1:], heading_rows - 1
+        rows = [r for r in rows if any(self.cell(c) for c in r)]
+        if not rows:
+            return "\n\n".join(out)
+        width = max(len(r) for r in rows)
+        lines = [[self.cell(c) for c in r] + [""] * (width - len(r)) for r in rows]
+        if not heading_rows:
+            lines.insert(0, [""] * width)
+        lines.insert(1, ["---"] * width)
+        out.append("\n".join("| " + " | ".join(line) + " |" for line in lines))
+        return "\n\n".join(out)
 
     # ----- shared machinery ------------------------------------------------
 
@@ -84,6 +118,13 @@ class MarkdownRenderer:
                 flush_code()
                 list_kind = None
                 out.append(self.placeholder(block))
+                continue
+            if isinstance(block, Table):
+                flush_code()
+                list_kind = None
+                text = self.table(block)
+                if text:
+                    out.append(text)
                 continue
             assert isinstance(block, Paragraph)
             kind = self.styles.paragraph_kind(block.tag)
