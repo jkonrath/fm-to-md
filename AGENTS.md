@@ -5,12 +5,14 @@ Read this file before making changes, and keep it current as you work.
 
 ## Project status
 
-Proof of concept, Phase 1 (format exploration). The CLI, style-mapping config,
-Markdown renderer and test suite exist. The binary reader recognises file
-signatures only. Format exploration has started on one FrameMaker 12 sample
-(see FORMAT_NOTES.md); text extraction is not in the converter yet because
-reading order is not decoded. The plan, constraints and phases come from Jon's
-handoff doc ("FrameMaker to Markdown Converter: Handoff").
+Proof of concept, between Phase 1 (format exploration) and Phase 2 (text
+extraction). The CLI, style-mapping config, Markdown renderer, book parsing
+and test suite exist. `convert` reads books (chapter order works on all
+sample books) but cannot extract a document's text yet: a research
+prototype in `tools/fmflow.py` recovers reading order for about 84% of
+paragraphs in FM10 samples, but paragraph tags are not decoded. See
+FORMAT_NOTES.md. The plan, constraints and phases come from Jon's handoff
+doc ("FrameMaker to Markdown Converter: Handoff").
 
 ## Purpose
 
@@ -24,9 +26,15 @@ A converter from Adobe FrameMaker documents (`fm`) to Markdown (`md`).
   renderer easy to extend with other flavors later.
 - **Proof-of-concept scope:** body text in order, paragraph tags, character
   tags (bold, italic, code-like), headings. Tables, anchored frames and
-  images, cross-references, footnotes, variables, conditional text, master
-  pages and markers are out of scope: skip them cleanly or leave a visible
-  placeholder comment, and never crash.
+  images, footnotes, conditional text and markers are out of scope: skip
+  them cleanly or leave a visible placeholder comment, and never crash.
+- **Design direction from Jon (2026-11-14), which widens the handoff scope:**
+  - Resolve **variables** to their text. Book builds import variable
+    definitions from shared variable files, so read those too.
+  - Resolve **cross-references** to their text.
+  - **Text insets** (files imported into files): import and flatten them.
+  - Drop **presentation-layer** content (master pages, page layout), which
+    has no Markdown equivalent.
 
 ## Hard constraints
 
@@ -51,6 +59,11 @@ supplying the tag → Markdown mapping. Details and rationale:
   unconverted objects. Tags stay raw so `fm2md tags` can list them.
 - **Entry points:** `python3 -m fm2md` / the `fm2md` console script, with
   `convert`, `tags` and `info` subcommands (`fm2md/cli.py`).
+- **Books:** `fm2md/book.py` reads the component list in book order.
+  `convert` skips generated components (TOC, index, lists), converts the
+  rest one `.md` per `.fm` (deduplicating file names), keeps going when one
+  chapter fails, and writes `index.md` linking the chapters in order.
+  `info` on a book lists its components.
 - **Mapping rules:** `fm2md/config.py`. Paragraph kinds: `h1`..`h6`, `p`,
   `ul`, `ol`, `code`, `quote`, `skip`. Character kinds: `bold`, `italic`,
   `bold-italic`, `code`, `plain`. A JSON or TOML file merges over
@@ -60,7 +73,9 @@ supplying the tag → Markdown mapping. Details and rationale:
   record. Update it with every finding, naming the samples it was checked on.
 - **Directory layout:**
   - `fm2md/`: the converter package (shipped).
-  - `tools/`: format exploration scripts (`fmexplore.py`), not shipped.
+  - `tools/`: research scripts, not shipped: `fmexplore.py` (hex dumps,
+    strings, diffs, text lines) and `fmflow.py` (reading-order prototype
+    with an `eval` command that scores against PDF text).
   - `tests/`: unittest suite.
   - `samples/`: local sample `.fm`/`.book`/PDF files, git-ignored.
     **Jon's rule: never commit sample files**, and never copy their content
@@ -75,6 +90,8 @@ supplying the tag → Markdown mapping. Details and rationale:
 - **Run:** `python3 -m fm2md info|tags|convert …`, or `pip install .` then
   `fm2md …`.
 - **Explore:** `python3 tools/fmexplore.py hexdump|strings|diff|find|common|lines …`
+  and `python3 tools/fmflow.py paras|segments|eval …`. PDF text for `eval`
+  comes from any external PDF-to-text tool and is never committed.
   (see FORMAT_NOTES.md).
 - **Test:** `python3 -m unittest discover -s tests -t .`
 - No linter or formatter is configured yet.
@@ -108,6 +125,13 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
 ## Change log
 
+- **2026-11-14:** Second format pass on 11 sample books with PDFs (FM 7, 9,
+  10). Added `fm2md/book.py` and book support in `convert` and `info`
+  (chapter order, generated components skipped, `index.md`). Added the
+  `tools/fmflow.py` reading-order prototype and its PDF-based scoring.
+  FORMAT_NOTES.md now covers delta-coded records, segment sequence numbers,
+  book structure, versions, and first notes on variables, cross-references
+  and insets. Recorded Jon's design direction in Purpose.
 - **2026-11-14:** Explored the first FrameMaker 12 sample. Recorded the file
   layout, UTF-8 text, length-prefixed strings and the per-line text record
   (`40 01 02 flags len text`) in FORMAT_NOTES.md. Added `fmexplore.py lines`.

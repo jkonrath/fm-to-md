@@ -5,19 +5,25 @@ formats. There is no public specification, so everything here is learned from
 sample files. This is clean-room work: no Adobe code, SDKs, FDK headers or
 third-party FrameMaker parsers are consulted or used.
 
-For each finding, note **which sample files and versions** it was checked
+For each finding, note **which sample set and versions** it was checked
 against, and mark anything not yet confirmed as **(hypothesis)**.
-
-Status (2026-11-14): one FrameMaker 12.0 document examined (call it
-sample A, about 270 KB; Jon's file, kept out of git). No PDF for it yet, and
-no samples from versions 6 to 11.
 
 Per Jon, sample files must not be committed. This file records structure
 only: never paste document text or other content from a sample here.
 
+## Samples examined
+
+| Set | What | Versions |
+| --- | --- | --- |
+| A | one document, no PDF | 12.0 |
+| B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
+
+Set B includes the same chapter as sample A saved in 10.0, which makes
+10.0 vs 12.0 comparisons possible. No samples yet from 6, 8 or 11.
+
 ## How to explore
 
-`tools/fmexplore.py` (standard library only) has the basic tools:
+Standard-library tools in `tools/`:
 
 ```sh
 python3 tools/fmexplore.py hexdump sample.fm --start 0 --length 0x200
@@ -25,131 +31,204 @@ python3 tools/fmexplore.py strings sample.fm --utf16   # offsets in hex
 python3 tools/fmexplore.py find sample.fm "Some body text"
 python3 tools/fmexplore.py diff before.fm after.fm     # byte regions that differ
 python3 tools/fmexplore.py common a.fm b.fm c.fm       # strings in every file
-python3 tools/fmexplore.py lines sample.fm             # FM12 text-line records
-python3 -m fm2md info sample.fm                        # signature and version
+python3 tools/fmexplore.py lines sample.fm             # FM10/12 text-line records
+python3 tools/fmflow.py paras sample.fm                # main flow in reading order (prototype)
+python3 tools/fmflow.py eval book.txt *.fm             # score order against PDF text
+python3 -m fm2md info sample.fm                        # signature, version, book components
 ```
+
+For `fmflow.py eval`, extract the PDF's text with any tool (for example
+`pdftotext book.pdf book.txt`); it is only an answer key and never ships.
 
 Most useful technique: two files that differ by one edit (one word typed,
 one paragraph tag changed, one character tag applied). `diff` then points at
 where that thing is stored.
 
-Put sample files under `samples/` (git-ignored, since they may be
-proprietary). Name them so the version is obvious, e.g. `samples/fm12/…`.
+Keep sample files outside the repo, or under `samples/` (git-ignored).
 
 ## Signature (header line)
 
-Confirmed by: sample A (12.0).
+Confirmed by: sets A and B (7.0H, 9.0H, 10.0, 12.0).
 
-- A binary document starts with ASCII `<MakerFile 12.0>` (16 bytes).
-  Versions 6 to 11 not yet checked.
-- It is followed by `0d 0a 1a 00` (CR LF, Ctrl-Z, NUL), the classic trick
-  that stops `type`/`cat` at the header. Then `00 08 09 0a 0d 1a 41 61 7f ff`,
-  which looks like a byte-order/line-ending check sequence (tab, LF, CR,
-  Ctrl-Z, "Aa", 0x7fff). (hypothesis)
-- A binary book is expected to start with `<BookFile X.Y>`. (hypothesis)
+- A binary document starts with ASCII `<MakerFile X.Y>`; a binary book with
+  `<BookFile X.Y>`. The version text can carry a letter suffix, such as
+  `9.0H` and `7.0H`.
+- The signature is followed by `0d 0a 1a 00` (CR LF, Ctrl-Z, NUL) and then
+  `00 08 09 0a 0d 1a 41 61 7f ff`, the same in every version seen. It looks
+  like a byte-order and line-ending check. (hypothesis)
 - MIF (text) starts with `<MIFFile X.YY>` and MIF books with `<Book X.YY>`.
   The tool recognises these only to reject them with a clear message.
 - `fm2md/signature.py` parses `<Keyword version>` from the first 64 bytes.
 
-## Overall layout (sample A)
+## Overall layout (sample A, 12.0)
 
-Rough map by offset, from where readable strings cluster. The file is not
-compressed: names and text are plain bytes.
+Rough map by offset, from where readable strings cluster. Not compressed.
 
 | Region (approx.) | Contents |
 | --- | --- |
 | 0x0000 to 0x0200 | header after the signature; packed numeric fields |
-| 0x0200 to 0x1a00 | small string tables: footnote/table-footnote tag names, the spelling-exception word list, cross-reference formats, variable definitions |
+| 0x0200 to 0x1a00 | small string tables: footnote tag names, spelling exceptions, cross-reference formats, variable definitions, cross-file paths |
 | 0x1a00 to 0x4100 | generated-list and reference-page items, marker text |
-| 0x4100 to 0x2d500 | embedded TIFF images, each between `=TIFF` and `=EndInset` |
+| 0x4100 to 0x2d500 | embedded images, each between `=TIFF` and `=EndInset` |
 | 0x2d500 to 0x39f00 | text-line records (body, master and reference pages, table cells) |
-| 0x3a000 to 0x3d000 | paragraph format catalog (tag names plus properties, including autonumber strings) |
+| 0x3a000 to 0x3d000 | paragraph formats |
 | 0x3d000 to 0x3e600 | character formats ("fonts"), some with a character tag name |
 | 0x3e600 to 0x40c00 | table formats, conditions, colors |
-| 0x40c00 to end | color names, marker types, condition names, font name mappings |
+| 0x40c00 to end | color names, marker types, condition names, font name mappings, XMP metadata |
+
+FM9 and FM10 files in set B follow the same broad order.
 
 ## Encodings and primitives
 
-- **Length-prefixed strings:** many strings are one length byte followed by
-  that many bytes, with no terminator. Confirmed for cross-reference format
-  entries and text lines in sample A.
-- **Text is UTF-8** in 12.0 (curly apostrophe stored as `e2 80 99`). Font
-  records still name the `FrameRoman` encoding, so older versions may store
-  8-bit FrameRoman text. (to check against 6 to 11 samples)
-- **Variable-length integers (hypothesis):** IDs appear as one byte when
-  below 0x80, or as two bytes `8x yy` meaning `((8x & 0x7f) << 8) | yy`
-  (sequential lines in a code block carry `84 0f`, `84 10`, `84 11`, …).
-- **Packed numbers:** byte runs such as `86 aa aa`, `c0 90 00 00`, `ff fe`
-  recur near text lines; they look like compressed fixed-point
-  measurements (positions, widths). Not decoded.
+- **Length-prefixed strings:** one length byte, then that many bytes, no
+  terminator. Used for names, paths, cross-reference formats and text lines.
+- **Text encoding:** UTF-8 in 10.0 and 12.0 (curly quotes are multi-byte).
+  Font records still name `FrameRoman`; 7.0 and 9.0 text is probably 8-bit
+  FrameRoman (to confirm with a non-ASCII sample).
+- **Compact integers:** one byte below 0x80; otherwise two bytes, value
+  `((b0 & 0x3f) << 8) | b1`. Seen for object IDs and sequence numbers up to
+  about 0x900. Values that need more bytes not seen yet.
+- **Packed measurements:** a first byte below 0x80 is one byte; 0x80 to 0xbf
+  starts 3 bytes; 0xc0 to 0xfe starts 4; 0xff starts 5 (hypothesis, fits all
+  line headers seen). Not decoded into points yet.
+- **Delta coding:** many records start with a mask byte, and only the fields
+  whose bits are set follow. A field is omitted when it has the same value
+  as in the previous record. This is why consecutive lines often have only
+  1 to 3 header bytes.
+- **Object records** look like `00 00 19 <id> 00 <type> …`. Type `0x11`
+  comes before main-flow text segments; type `0x12` before table cells and
+  other small flows. (hypothesis)
 
-## Text runs
+## Text lines
 
-Text is stored **one laid-out line at a time**, not one paragraph at a time.
-Each line record contains:
+Text is stored **one laid-out line at a time**. Each line record is:
 
 ```
-40 01 02 <flags> <len> <len bytes of UTF-8 text with inline escapes>
+<mask> <fields…>  <P1 P2> <flags-hi> <flags> <len> <len bytes of text>
 ```
 
-Seen on about 256 records with readable text in sample A (other matches are
-empty table cells or chance hits); `fmexplore.py lines` lists
-them. `<len>` was never above 0x7f in sample A, so how long lines encode their
-length is unknown.
+- `P1 P2` is `40 01` in 10.0 and 12.0, `40 00` in 9.0, and `00 00` in 7.0.
+- `flags-hi` is usually `02`; `00`, `22` and `42` also occur.
+- `flags` bit 0x20 = first line of a paragraph; bit 0x40 = last line (the
+  text then ends in `0a`). Table-cell lines end in `0b`. Other bits are
+  unknown.
+- `<mask>` fields (per bit): 0x01 int, 0x02 int, 0x04 measure, 0x08 measure,
+  0x10 measure, 0x20 measure; 0x40 is a flag with no data. Field 0x01 is a
+  per-paragraph ID. Field 0x02 is the same number for all paragraphs of one
+  style and matches a number stored in each paragraph format record, but two
+  different formats can share it, so it is probably a spacing or font value
+  rather than the format itself.
 
-Flag bits seen (values 00, 20, 25, 40, 45, 60, 64, 65, 68, 6c):
-
-| Bit | Meaning |
-| --- | --- |
-| 0x20 | first line of a paragraph |
-| 0x40 | last line of a paragraph (text then ends with `0a`) |
-| 0x04 | line is in a table cell (text ends with `0b`) |
-| 0x08 | line contains `1c` escapes (markers / cross-reference sources?) (hypothesis) |
-| 0x01 | unknown; set on most table-cell lines |
-
-Special characters inside line text:
+Special bytes inside text:
 
 | Byte | Meaning |
 | --- | --- |
 | `0a` | end of paragraph |
-| `0b` | end of cell / end of flow (hypothesis) |
-| `11` | tab (hypothesis; seen as leading indentation in code paragraphs) |
-| `1b <n> <n bytes> 1b` | inline escape. `1b 02 70 XX 1b` switches the character format to number XX; the same few values (for example 0x20 after a code-like run) recur, so 0x20 may mean "back to default" |
-| `1c <n> <n bytes> 1c` | inline object anchor. `1c 02 c0 XX 1c` seen at the start of headings and xref text; probably a marker or cross-reference reference |
+| `0b` | end of cell / end of flow |
+| `11` | probably a non-breaking (hard) space; runs of them indent code lines |
+| `1b <n> <n bytes> 1b` | inline escape; `1b 02 70 XX 1b` switches character format |
+| `1c <n> <n bytes> 1c` | inline anchor; `1c 02 c0 XX 1c` at heading starts (markers or xref targets) |
+| `1b 00 …` / `1c 00 …` / `1c 03 …` | other escape forms, seen in title pages and variable definitions; not decoded |
 
-**Order is a problem.** Lines of one paragraph are stored together, but
-paragraphs are not stored in reading order: sections appear out of sequence.
-Reading order must come from IDs or links that are not decoded yet. Each
-line record is preceded by a short field block (a mask byte, then values);
-paragraph-start lines carry `57 XX` (`W` plus an index?) and
-`17 <id> 20 …`. Decoding these is the next step.
+## Reading order
 
-## Paragraph and character tags
+Paragraphs are not stored in reading order, but they are stored in
+**segments**, and each segment carries a sequence number.
 
-- The paragraph format catalog (about 0x3a000) holds length-prefixed tag
-  names with properties and autonumber strings such as `T:Table <n+>`.
-- Character formats (about 0x3d000) are records of roughly 36 bytes. Records
-  with a character tag carry the name as `05 00 00 00 <len> <name> 0a`.
-  Records without a name are presumably ad-hoc formatting.
-- How a line refers to its paragraph tag is unknown. The inline `1b 02 70 XX`
-  escape probably indexes the character format list.
+- A segment starts with a header just before its first line record:
+  `00 <link1> <link2> <frame> <seq> 01 <x> 00 00 00` (compact integers;
+  `link1` and `link2` are usually 0), or with the tail
+  `01 00 00 01 <int> 00` instead of `01 <x> 00 00 00`.
+- `<frame>` is shared by the segments on one page (probably the text frame);
+  `<seq>` numbers the segments of the main flow 1, 2, 3, … in reading order.
+- Table cells and other small flows have their own segments with `seq` 1.
+- **Sorting main-flow segments by `seq` gives reading order.** Lines inside
+  a segment are already in order.
+
+Results with `tools/fmflow.py eval` against PDF text, set B, 10.0 files,
+2026-11-14: of 4,564 paragraphs checked, 84% are in order, 12% are
+misplaced and 4% are not in the PDF.
+
+Known gaps:
+
+- Some segments' headers are still missed, so their lines get attached to
+  the segment stored before them.
+- Anchored-frame text (figure captions) and table text land in the main flow
+  out of place.
+- A few paragraphs appear twice (probably hidden conditional text or
+  leftover copies); conditions are not decoded yet.
+- 9.0 and 7.0 files need their own line prefix (above) and are not yet
+  tested against PDFs.
+
+## Paragraph and character formats
+
+- Format records share a common block:
+  `06 06|09 01 00 00 00 00 00|01 00 00 0x 00 00 00 00 <n> 00 <len> <name>`.
+  The paragraph format name follows. The same block opens character format
+  records.
+- Each document has a catalog copy and the formats actually used, so names
+  repeat.
+- **Not solved yet:** how a paragraph points to its paragraph format. The
+  line header's field 0x02 is the closest lead, but it isn't unique
+  (see Text lines).
+- Inline `1b 02 70 XX 1b` likely indexes the character format list; not
+  confirmed.
 
 ## Book files
 
-Unknown. No .book sample yet.
+Confirmed on all 11 books in set B (10.0 and 9.0H); chapter order matches
+the PDFs.
+
+- Paths use FrameMaker's device-independent form: `<c>` before each path
+  component, `<u>` for the parent directory (`<r>` root and `<v>` volume
+  are expected but not seen). Each path is length-prefixed.
+- Near the start is a packed **path table**: a 2-byte count, then entries of
+  `<flags> 01 <len> <path>`. It lists every file the book has referred to,
+  including stale ones, so it is not the chapter list.
+- Further on, each **component record** carries its path, in book order.
+  This is the chapter list.
+- A generated component (TOC, index, lists) has a short length-prefixed
+  type name, such as `TOC`, right after its path. Ordinary chapters have a
+  0 byte there.
+- `fm2md/book.py` implements this.
+
+## Variables, cross-references and text insets
+
+Early findings, for the design direction (resolve variables and
+cross-references, flatten text insets):
+
+- **Variable definitions** are stored as length-prefixed strings of the form
+  `Name<building blocks or text>` in the early string tables. How a
+  variable is referenced from body text is not decoded yet (probably one of
+  the `1c` escape forms).
+- **Book builds import variables.** The build scripts in set B import
+  variable definitions from shared variable files into each book before
+  printing. A document's stored variable values can be stale, so the
+  converter should read those variable files too.
+- **Cross-reference sources** are stored as strings `<id>: <tag>: <text>`,
+  which already contain the target paragraph's tag and text. Cross-file
+  references store the target file's path (`<c>` form).
+- **Text insets:** a title page in set B points at a shared file by path,
+  and its main flow already holds a copy of the imported text. So
+  flattening an inset may only need the cached copy. The inset's own
+  record isn't decoded yet.
+- Images are embedded between `=TIFF` and `=EndInset` markers.
 
 ## Differences between versions
 
-| Version | Signature seen | Notes |
-| --- | --- | --- |
-| 12.0 | `<MakerFile 12.0>` | sample A; UTF-8 text |
-| 6 to 11 | not yet | no samples examined |
+| Version | Line prefix | Text | Notes |
+| --- | --- | --- | --- |
+| 12.0 | `40 01` | UTF-8 | sample A |
+| 10.0 | `40 01` | UTF-8 | set B; reading order tested |
+| 9.0H | `40 00` | probably FrameRoman | set B; books parse |
+| 7.0H | `00 00` | probably FrameRoman | set B; covers only |
+| 6, 8, 11 | not seen | | |
 
 ## Next steps
 
-1. Decode the field block before each line record to recover paragraph IDs,
-   paragraph-tag references and links, and so reading order.
-2. Get the matching PDF for sample A to check order and completeness.
-3. Pairs of near-identical files would make (1) much faster: for example the
-   same document saved with one paragraph moved, one tag changed, or one
-   character tag applied.
+1. Find the paragraph-to-format link (paragraph tags), then the character
+   format index for `1b 02 70 XX`.
+2. Close the reading-order gaps: missed segment headers, anchored frames,
+   duplicates.
+3. Decode variable references and the `1b 00` / `1c 00` escape forms.
+4. Test 9.0 and 7.0 text against PDFs and confirm the FrameRoman encoding.
