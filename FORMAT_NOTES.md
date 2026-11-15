@@ -18,12 +18,13 @@ only: never paste document text or other content from a sample here.
 | A | one document, no PDF | 12.0 |
 | B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
 | C | controlled reference: one small document made by Jon, with its PDF | 7.0H (saved by FM 7.0) |
+| G | one book (52 documents) of a product manual, no PDF | 8.0H |
 | E | 3 more books (two product guides and release notes) with their PDFs, the shared chapters, and the 9.0H templates | documents: mostly 10.0, the templates 9.0H, a few 7.0H |
 | F | one fiction anthology (a book of 56 documents: stories, story covers, front and back matter) with its PDF | 7.0H |
 | D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
-10.0 vs 12.0 comparisons possible. No samples yet from 6, 8 or 11.
+10.0 vs 12.0 comparisons possible. No samples yet from 6 or 11.
 
 ## How to explore
 
@@ -128,8 +129,15 @@ Text is stored **one laid-out line at a time**. Each line record is:
 <mask> <fields…>  <P1 P2> <flags-hi> <flags> <len> <len bytes of text>
 ```
 
-- `P1 P2` is `40 01` in 10.0 and 12.0, `40 00` in 9.0 (and in some 10.0
-  files), and `00 00` in 7.0.
+- `P1 P2` is `40 01` in 10.0 and 12.0, `40 00` in 8.0 and 9.0 (and in some
+  10.0 files), and `00 00` in 7.0. FM8 files follow the FM9 layout
+  throughout (set G).
+- `<len>` is a compact index: one byte up to 127, else two bytes
+  (`10xxxxxx 0yyyyyyy`, 0x80 + (x << 7 | y)). Lines with many escapes pass
+  127 bytes; reading one byte cut them short and lost the next line.
+- Binary data elsewhere in the file can look like a line record. A
+  candidate whose text holds a NUL byte (outside escapes) is not a line, in
+  every version.
   `P2` can also have bit `0x10` set (`40 11`); generated TOC entries all
   do. Missing that form dropped every line of a generated list.
 - `flags-hi` is usually `02`; `00`, `20`, `22`, `40` and `42` also occur.
@@ -537,25 +545,32 @@ Checked against set C. The structures are the FM10 ones with these changes:
 | 10.0 | `40 01` | UTF-8 | sets B and E; reading order tested; exact paragraph tags |
 | 9.0H | `40 00` | UTF-8 | sets B and E (templates); exact paragraph tags |
 | 7.0H | `00 00` | FrameRoman | sets B, C and D; exact paragraph tags and character formats (sets C and D) |
-| 6, 8, 11 | not seen | | |
+| 8.0H | `40 00` | UTF-8 | set G; text and tables; tags guessed (see Next steps); font escape `1b 03 e0 XX 1b` |
+| 6, 11 | not seen | | |
 
 ## Next steps
 
-1. **FM7 font list in set F.** Italic runs that the PDF shows in an
+1. **FM8 paragraph tags (set G).** The paragraph table (slots are
+   two-byte indexes there, as the files have over 128 formats) and the
+   format records are found; the catalog comes first and the in-use
+   records after it. But the slots don't line up with the format numbering
+   (their fonts disagree with the lines' fonts), so FM8 keeps the font
+   guess. A one-change pair saved by FM8 would settle it.
+2. **FM7 font list in set F.** Italic runs that the PDF shows in an
    italic face use font indexes past the end of the list the reader finds
    (for example 26, 31, 35), so they come out plain. The list there has
    two-byte family values (`80 39`) and leads starting `00 00`, which the
    FM7 lead pattern rejects, and the catalog sits between in-use records.
-2. **Font index to font record for FM 9 and later**, so character runs
+3. **Font index to font record for FM 9 and later**, so character runs
    get names. The list is found (see "Font records"); the indexes in use
    go past it. A one-change pair saved by FM 10 (one word given a named
    character format, another made bold by hand) would settle it.
-3. **What an override changed.** Diff an in-use record against the
+4. **What an override changed.** Diff an in-use record against the
    catalog record of the same name; needs the property layout of a record.
-4. **Anchor number to object.** Set D shows the table ID in a table anchor;
+5. **Anchor number to object.** Set D shows the table ID in a table anchor;
    frames, markers and variables still need checking. Solving it places
    the remaining tables and the images.
-5. Conditional text: no sample yet.
-6. Remaining reading-order gaps: missed segment headers, duplicates.
-7. Straddled cells are written as empty cells; nested structure in cells
+6. Conditional text: no sample yet.
+7. Remaining reading-order gaps: missed segment headers, duplicates.
+8. Straddled cells are written as empty cells; nested structure in cells
    (lists) is flattened to `<br>`-separated lines.

@@ -7,10 +7,10 @@ It uses only the Python standard library.
 **Status:** early proof of concept. `convert` writes the main text flow of
 FrameMaker 7 to 12 documents and books in reading order, with character
 formatting and tables. Paragraph tags are read exactly for FrameMaker 7
-to 12 (a few paragraphs, mostly on covers, fall back to a guess from their
-font). Character formats (named ones, plus Bold, Italic and BoldItalic for
-manual overrides) are read exactly for 7 and 8; for 9 to 12 they are named
-`font-XX`. Some tables can't be placed yet and
+and 9 to 12 (a few paragraphs, mostly on covers, fall back to a guess from
+their font); FrameMaker 8 tags are still guessed. Character formats (named
+ones, plus Bold, Italic and BoldItalic for manual overrides) are read
+exactly for 7; for 8 to 12 they are named `font-XX`. Some tables can't be placed yet and
 are written at the end of the file after a comment. Anchored frames are
 skipped; embedded images can be saved but are not placed in the text. See
 [FORMAT_NOTES.md](FORMAT_NOTES.md).

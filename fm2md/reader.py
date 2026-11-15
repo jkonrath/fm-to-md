@@ -3,13 +3,11 @@
 The decoding is in fm2md.fmtext (see FORMAT_NOTES.md). This module turns its
 paragraphs and font runs into model.Paragraph and model.Run.
 
-FM 7 and 8: paragraph tags are exact, read from the paragraph table
-(fm2md.catalog). Character runs get the character format's name, or Bold,
-Italic or BoldItalic for an unnamed override.
-
-FM 9 and later: how a paragraph points at its format is not decoded yet, so
-the paragraph tag is guessed from the paragraph's main font, and character
-formats are named by font index (``font-19``). Map those names in the config
+Paragraph tags are exact, read from the paragraph table (fm2md.catalog),
+for FM 7 and 9 to 12. For FM 8, and paragraphs the table misses, the tag is
+guessed from the paragraph's main font. FM7 character runs get the
+character format's name, or Bold, Italic or BoldItalic for an unnamed
+override; FM 8 and later runs are named by font index (``font-19``). Map those names in the config
 file like any other tag.
 """
 

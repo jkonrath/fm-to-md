@@ -11,10 +11,10 @@ documented in FORMAT_NOTES.md; read that first. In short:
 * Inline escapes switch the font (``1b 02 70 XX 1b``; FM7 ``1b 00 09 XX 1b``)
   or mark anchors.
 * Paragraph format records name each format and its default font
-  (:func:`paragraph_formats`). For FM 7 and 8, fm2md.catalog links each
-  paragraph to its exact format. For FM 9 and later that link is not decoded
-  yet, so :class:`TagGuesser` matches the paragraph's main font against the
-  formats' fonts. That guess is provisional.
+  (:func:`paragraph_formats`). fm2md.catalog links each paragraph to its
+  exact format (FM 7, 9 to 12). Where that link is missing (FM 8, and a
+  few paragraphs elsewhere), :class:`TagGuesser` matches the paragraph's
+  main font against the formats' fonts. That guess is provisional.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 # Line-record prefix by major version: P1, P2. P2 can also carry bit 0x10.
-_PREFIX = {7: (0x00, 0x00), 8: (0x00, 0x00), 9: (0x40, 0x00), 10: (0x40, 0x01), 11: (0x40, 0x01), 12: (0x40, 0x01)}
+_PREFIX = {7: (0x00, 0x00), 8: (0x40, 0x00), 9: (0x40, 0x00), 10: (0x40, 0x01), 11: (0x40, 0x01), 12: (0x40, 0x01)}
 _P2_EXTRA = 0x10
 _FLAGS_HI = b"\x00\x02\x20\x22\x40\x42"
 
@@ -291,6 +291,11 @@ def iter_lines(data: bytes):
             continue
         flags, n = m.group(2)[0], m.group(3)[0]
         end = m.start() + 5
+        if n >= 0x80:  # a line over 127 bytes: the length is a two-byte compact index
+            r = read_index(data, m.start() + 4)
+            if r is None:
+                continue
+            n, end = r
         raw = data[end : end + n]
         gap = data[prev_end : m.start()]
         k = line_header_len(gap)
@@ -303,6 +308,8 @@ def iter_lines(data: bytes):
             or not _plausible_start(gap[: len(gap) - k])
         ):
             continue
+        if not strict and _CONTROL_RE.search(_ESCAPE_RE.sub(b"", raw)):
+            continue  # text never holds a NUL byte: binary data that looks like a line record
         hdr = parse_line_header(gap[len(gap) - k :]) if k else {}
         prev_end = end + n
         prev_open = not flags & 0x40
@@ -328,7 +335,7 @@ class Segment:
 
 def segments(data: bytes) -> list[Segment]:
     """Group lines into segments in storage order."""
-    obj_re = _OBJ_RE7 if major_version(data) < 9 else _OBJ_RE
+    obj_re = _OBJ_RE7 if major_version(data) < 8 else _OBJ_RE
     segs: list[Segment] = []
     cur: Segment | None = None
     for line, pre in iter_lines(data):
@@ -456,7 +463,7 @@ def decode_runs(
             end = next((e for e in (i + 4, i + 3) if e < len(raw) and raw[e] == b), None)
             if end is not None:
                 payload = raw[i + 1 : end]
-                if b == 0x1B and payload[:2] == b"\x02\x70":
+                if b == 0x1B and payload[:2] in (b"\x02\x70", b"\x03\xe0"):  # FM9+, FM8
                     flush()
                     if len(payload) == 3:
                         font = payload[2]
