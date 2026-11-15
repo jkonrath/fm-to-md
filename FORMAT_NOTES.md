@@ -18,6 +18,7 @@ only: never paste document text or other content from a sample here.
 | A | one document, no PDF | 12.0 |
 | B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
 | C | controlled reference: one small document made by Jon, with its PDF | 7.0H (saved by FM 7.0) |
+| K | four newsletter issues with PDFs (the PDFs made by FrameMaker 7.0 from these files); first look only, not supported | 4.0K |
 | J | one book (12 documents) of a scripting-language reference, with the Word document the book was made from (not FrameMaker output; no PDF) | 9.0H |
 | I | one structured (XML-based) book: an API reference built from Doxygen XML (10 documents), with the book's PDF, plus the EDD, read/write rules and templates | 8.0H |
 | G | one book (52 documents) of a product manual, no PDF | 8.0H |
@@ -580,6 +581,25 @@ Checked against set C. The structures are the FM10 ones with these changes:
   side by side, run together.
 - Text is FrameRoman (decoded as mac_roman): curly quotes decode correctly.
 
+## FM4 (4.0K), first look
+
+Set K only; the converter does not read FM4. The signature line is the
+same (`<MakerFile 4.0K>`), but the binary layout is a different family:
+
+- **Fixed-width little-endian integers**, not compact integers. A line of
+  text is `XX 0a YY 08 <2 bytes> <length, 16-bit LE> <text>`, after a
+  14-byte record of 16-bit and 32-bit fields (positions, hypothesis).
+- Text is FrameRoman, like FM7, with lines stored one by one in storage
+  order, so paragraphs would be rebuilt from line records as in later
+  versions.
+- A 15-line probe that reads only that line pattern finds text of which
+  about 93% is in the PDFs, and covers 52 to 89% of the PDF's lines per
+  file (multi-column pages and missed variants account for the rest).
+
+So text extraction looks feasible as a separate reader (`fm2md/fm4.py`),
+with its own segment, reading-order, format and table decoding to work
+out. Nothing of the FM7 reader carries over except the overall model.
+
 ## Differences between versions
 
 | Version | Line prefix | Text | Notes |
@@ -589,6 +609,7 @@ Checked against set C. The structures are the FM10 ones with these changes:
 | 9.0H | `40 00` | UTF-8 | sets B, E (templates) and J; exact paragraph tags |
 | 7.0H | `00 00` | FrameRoman | sets B, C, D, F and H; exact paragraph tags and character formats (sets C and D) |
 | 8.0H | `40 00` | UTF-8 | sets G and I; text and tables; tags guessed (see Next steps); font escape `1b 03 e0 XX 1b` |
+| 4.0K | none (16-bit LE lengths) | FrameRoman | set K; not supported (see FM4, first look) |
 | 6, 11 | not seen | | |
 
 ## Next steps
