@@ -17,7 +17,8 @@ only: never paste document text or other content from a sample here.
 | --- | --- | --- |
 | A | one document, no PDF | 12.0 |
 | B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
-| C | controlled reference: one small document made by Jon, with its PDF; one-change variants of it to follow | 7.0H (saved by FM 7.2) |
+| C | controlled reference: one small document made by Jon, with its PDF | 7.0H (saved by FM 7.0) |
+| D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
 10.0 vs 12.0 comparisons possible. No samples yet from 6, 8 or 11.
@@ -89,9 +90,21 @@ FM9 and FM10 files in set B follow the same broad order.
   Unicode, so 8.0 is probably UTF-8 too. 7.0 text is probably 8-bit
   FrameRoman, decoded as Mac Roman for now (hypothesis: the 7.0H samples
   hold no non-ASCII text).
-- **Compact integers:** one byte below 0x80; otherwise two bytes, value
-  `((b0 & 0x3f) << 8) | b1`. Seen for object IDs and sequence numbers up to
-  about 0x900. Values that need more bytes not seen yet.
+- **Compact integers:** one byte below 0x80; otherwise two bytes. There
+  are two two-byte forms:
+  - Object IDs, links and sequence numbers: `((b0 & 0x3f) << 8) | b1`.
+    Seen up to about 0x900. Reading these the other way breaks reading
+    order on set B (one book drops from 1420 to 1386 paragraphs in order),
+    so this form stands for them.
+  - Paragraph IDs (line header field 0x01) and format slots:
+    `10xxxxxx 0yyyyyyy`, value `0x80 + (x << 7 | y)`; the second byte never
+    has its high bit set (`read_index`). Read the first way, IDs seem to
+    skip every value whose low byte is 0x80 or more, and agree with it only
+    from 0x100 to 0x17f. Checked on set B's one long FM7 file: its
+    paragraph table lines up with the fonts and the tags make sense only
+    under this reading. Set B's FM10 files agree too (paragraph format
+    fonts match line fonts far more often).
+  - Values that need more bytes not seen yet.
 - **Packed measurements:** a first byte below 0x80 is one byte; 0x80 to 0xbf
   starts 3 bytes; 0xc0 to 0xfe starts 4; 0xff starts 5 (hypothesis, fits all
   line headers seen). Not decoded into points yet.
@@ -327,31 +340,63 @@ decoded, so a stale copy can't be refreshed from the source file yet.
   paragraph properties in use. For example a reference-page table whose
   cells each use a different font has one `Mapping Table Cell` record per
   font, with that font index.
-- **Not solved yet: how a paragraph points to its format.** Checked and
-  ruled out on set B (10.0):
-  - The line header holds only the paragraph ID, the font and positions.
-    In a generated TOC, first- and second-level entries have byte-identical
-    line records apart from the ID, yet different formats (indents).
-  - No table keyed by paragraph ID was found: the IDs don't occur as
-    compact or fixed-width integers outside line headers and table rows,
-    and no fixed-stride or ordered run of IDs matches the TOC's level
-    pattern.
-  - The table at the start of the file that maps unique IDs to
-    `(type, ID)` pairs (type 2 = paragraph) holds no format reference.
-  This needs a pair of files that differ by one paragraph's tag (see Next
-  steps).
-- **Provisional tag guess:** the converter matches a paragraph's main font
-  (the font covering most of its text) against the formats' default fonts.
-  Names starting `Mapping Table` (reference pages) and `Cell` or `Table` are
-  set aside when another candidate exists; ties go to the name with the
-  most records. On set B this finds headings reliably where the heading
-  font is unique, but cannot tell body text from list items that share a
-  font. `fm2md tags` shows each guess and the other candidates.
-- **Character formats:** `1b 02 70 XX 1b` switches to font index XX, the
-  same index space as line field 0x02. Named character formats (records
-  after the paragraph formats) exist, but the link from a font index to a
-  name is not decoded. The converter names character runs `font-XX` so the
-  config can map them.
+- **FM 7 and 8: paragraph to format (solved, set D).** Implemented in
+  `fm2md/catalog.py`; checked against the MIF of every set D file, with no
+  mismatches.
+  - The **paragraph table** has one entry per paragraph:
+    `00 <unique ID: 3 bytes> [80] <type> <flag> <slot> <b1> <n> <n bytes>
+    <length-prefixed string> <b3>`. The unique ID is the MIF `<Unique>`;
+    the slot is a compact integer. Types 04, 44, 1c and 06 seen.
+  - A line's paragraph ID (line header field 0x01) is the 1-based position
+    of its entry. Entries come in blocks; a 1 to 4 byte block header between
+    blocks ends in the number of IDs to skip.
+  - The **slot** is a paragraph format ID. Format records are stored in ID
+    order with gaps: after a record's name come two bytes, five
+    length-prefixed strings (text above and below, numbering, next tag,
+    run-in punctuation), an optional `<x> <skip>` pair, five measures
+    (indents and spacing), then a fixed property block
+    (`80 40 00 80 80 00 00 00 80 19 99`). The next record's ID is this
+    one's plus 1 plus skip. Table formats agree: each column stores
+    `48 <heading slot> <body slot> <footing slot>`, and the table title's
+    slot follows `03`.
+  - The format the slot names gives the exact tag and the paragraph's own
+    font (used as the base when naming character runs).
+- **FM 9 and later: not solved.** The same tables exist (format IDs check
+  out on FM10, and FM12 has one extra byte before the measures), but line
+  paragraph IDs only match table positions for low IDs. The cross-reference
+  strings `<id>: <tag>: <text>` agree with the table reading only about half
+  the time on set B. The converter keeps the font guess for these files.
+- **Provisional tag guess (FM 9 and later):** the converter matches a
+  paragraph's main font (the font covering most of its text) against the
+  formats' default fonts. Names starting `Mapping Table` (reference pages)
+  and `Cell` or `Table` are set aside when another candidate exists; ties
+  go to the name with the most records. On set B this finds headings
+  reliably where the heading font is unique, but cannot tell body text
+  from list items that share a font. `fm2md tags` shows each guess and the
+  other candidates.
+- **Font records (FM 7 and 8, set D):** after the character catalog comes
+  one record per font in use, starting
+  `00 01 <family> <n> (81 00 | 00) 06 <weight> <angle>`. Weight 06 is
+  regular and 09 bold; angle 01 is regular and 05 italic. A record made for
+  a named character format holds its name a few bytes later; a manual
+  override has none. A **font index** (line header field 0x02, and the
+  inline escapes) is the record's position in the list plus 3. Checked on
+  set C (emphasis 12, bold 14, body 13) and set D (emphasis 8).
+- **Character formats:** FM 9 and later switch fonts with `1b 02 70 XX 1b`
+  (font index XX); the link from an index to a name is not decoded there,
+  so the converter names those runs `font-XX`. FM7 uses `1b 00 09 XX 1b`
+  (font index XX - 0xc4). For FM 7 and 8 the converter names a run after
+  its font record: the character format name, or Bold, Italic or
+  BoldItalic for an unnamed override (only what differs from the
+  paragraph's own font counts).
+- Numbering stops at the first record whose tail doesn't parse, since
+  every later ID depends on it; paragraphs in later formats keep the font
+  guess. Set B's four FM7 files each have 3 to 7 such records (some are
+  false records found inside other format data), set C and D none.
+- Tables whose cells all use `Mapping Table` formats are FrameMaker's
+  reference-page HTML mapping tables and are left out. A paragraph outside
+  them that resolves to a `Mapping Table` format is not trusted and keeps
+  the font guess.
 
 ## Book files
 
@@ -398,18 +443,22 @@ Checked against set C. The structures are the FM10 ones with these changes:
   zero bytes instead of four. Font, tabs and name follow as in FM10. In set
   C the guessed tags match the PDF except a bulleted paragraph, whose format
   shares its default font with Body.
-- **Inline font changes use `1b 00 HH LL 1b`**, not `1b 02 70 XX 1b`. In
-  set C three values appear: one around a manually bolded word, one around
-  an emphasized word, and one that seems to mean "back to the paragraph
-  font" (it also brackets cross-reference text). How these values map to
-  fonts or character formats is unknown; the planned one-change variants
-  should settle it. They are dropped for now, so FM7 output has no
-  character formatting.
-- **Variables and cross-references** are stored with their resolved text in
-  the line, bracketed by `1c 03 c0 XX 1c` markers: one pair of values
-  around variable text, another pair around cross-reference text. The
-  cross-reference source string (`<id>: <tag>: <text>`) names the target's
-  paragraph tag, which agrees with the tag guessed from fonts.
+- **Inline font changes use `1b 00 09 XX 1b`**, not `1b 02 70 XX 1b`; the
+  font index is XX - 0xc4 (see Font records). A line can also start in the
+  character font through its header, as in set D's emphasis and bold
+  variants.
+- **Format data can look like a line record.** One false line in the table
+  format catalog held NUL bytes; FM7/8 candidates whose text (escapes
+  removed) holds a NUL are rejected.
+- **Anchors** are `1c 03 c0 XX 1c`. In set D the anchored table's XX is
+  its MIF table ID, and the anchored frame uses the same position. Around
+  variable text, cross-reference text and the start of an inset the values
+  08, 09 and 0a recur in every file, so there they look like kinds of
+  marker rather than object numbers (hypothesis). The converter keeps the
+  resolved text in all three cases, which matches the MIF: variable text
+  inline, cross-reference text after the cross-reference marker, and the
+  inset's first paragraph merged into the paragraph that holds the inset
+  (the inset uses the enclosing paragraph's formatting).
 - Text is FrameRoman (decoded as mac_roman): curly quotes decode correctly.
 
 ## Differences between versions
@@ -419,25 +468,21 @@ Checked against set C. The structures are the FM10 ones with these changes:
 | 12.0 | `40 01` | UTF-8 | sample A |
 | 10.0 | `40 01` | UTF-8 | set B; reading order tested |
 | 9.0H | `40 00` | UTF-8 | set B; books and text parse (templates only) |
-| 7.0H | `00 00` | FrameRoman | sets B and C; text, formats and tag guesses work (set C) |
+| 7.0H | `00 00` | FrameRoman | sets B, C and D; exact paragraph tags and character formats (sets C and D) |
 | 6, 8, 11 | not seen | | |
 
 ## Next steps
 
-1. **Paragraph-to-format link.** Fastest route: a tiny document saved
-   twice, identical except one paragraph's tag (for example Body changed to
-   Heading1); `fmexplore.py diff` then shows where the reference lives.
-   Similar pairs would settle character format names (one word given a
-   character tag).
-2. Font index to character format name.
-3. **Anchor number to object.** The number in `1c 02 c0 XX 1c` must lead to
-   the table, anchored frame, marker or variable it stands for. Solving it
-   places the remaining tables and the images, and makes variable
-   replacement exact. Variant pairs: one table added, one anchored frame
-   with an image added, one variable inserted.
-4. Remaining reading-order gaps: missed segment headers, duplicates
-   (probably conditional text).
-5. The `1b 00` / `1c 00` escape forms.
-6. FM7 inline font values (`1b 00 HH LL`), from the set C variants.
-7. Straddled cells are written as empty cells; nested structure in cells
+1. **Paragraph-to-format link for FM 9 and later.** The FM7 tables exist
+   there too; the remaining gap is how line paragraph IDs map to table
+   positions. A one-change pair saved by FM 10 or 12 (one paragraph's tag
+   changed) would settle it.
+2. Font index to character format name for FM 9 and later (the FM7 font
+   record list is not found in the same form).
+3. **Anchor number to object.** Set D shows the table ID in a table anchor;
+   frames, markers and variables still need checking. Solving it places
+   the remaining tables and the images.
+4. Conditional text: no sample yet.
+5. Remaining reading-order gaps: missed segment headers, duplicates.
+6. Straddled cells are written as empty cells; nested structure in cells
    (lists) is flattened to `<br>`-separated lines.

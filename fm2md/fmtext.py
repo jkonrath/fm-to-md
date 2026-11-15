@@ -8,11 +8,13 @@ documented in FORMAT_NOTES.md; read that first. In short:
   index at the start of the line.
 * Lines are grouped in segments; the main flow's segments carry a sequence
   number that gives reading order (:func:`segments`, :func:`main_flow`).
-* Inline escapes switch the font (``1b 02 70 XX 1b``) or mark anchors.
+* Inline escapes switch the font (``1b 02 70 XX 1b``; FM7 ``1b 00 09 XX 1b``)
+  or mark anchors.
 * Paragraph format records name each format and its default font
-  (:func:`paragraph_formats`). How a paragraph points at its format is not
-  decoded yet, so :func:`guess_tag` matches the paragraph's main font against
-  the formats' fonts. That guess is provisional.
+  (:func:`paragraph_formats`). For FM 7 and 8, fm2md.catalog links each
+  paragraph to its exact format. For FM 9 and later that link is not decoded
+  yet, so :class:`TagGuesser` matches the paragraph's main font against the
+  formats' fonts. That guess is provisional.
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ _FORMAT_RE = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x0
 _FORMAT_RE7 = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x01]\x00\x00[\x00-\x0f]\x00\x00\x00", re.S)
 
 # Names FrameMaker uses on its own reference pages and for table cells.
-_REFERENCE_PREFIXES = ("Mapping Table",)
+REFERENCE_PREFIXES = ("Mapping Table",)
 _CELL_PREFIXES = ("Cell", "Table")
 
 
@@ -72,7 +74,8 @@ def text_encoding(major: int) -> str:
 
 
 def read_int(b: bytes, i: int) -> tuple[int, int] | None:
-    """Compact integer: one byte below 0x80, else two bytes ((b0 & 0x3f) << 8 | b1)."""
+    """Compact integer (object IDs, links, sequence numbers): one byte below
+    0x80, else two bytes ((b0 & 0x3f) << 8 | b1)."""
     if i >= len(b):
         return None
     x = b[i]
@@ -80,6 +83,19 @@ def read_int(b: bytes, i: int) -> tuple[int, int] | None:
         return x, i + 1
     if x < 0xC0 and i + 1 < len(b):
         return ((x & 0x3F) << 8) | b[i + 1], i + 2
+    return None
+
+
+def read_index(b: bytes, i: int) -> tuple[int, int] | None:
+    """Compact index (paragraph IDs, format slots): one byte below 0x80, else
+    two bytes ``10xxxxxx 0yyyyyyy`` for 0x80 + (x << 7 | y)."""
+    if i >= len(b):
+        return None
+    x = b[i]
+    if x < 0x80:
+        return x, i + 1
+    if x < 0xC0 and i + 1 < len(b) and b[i + 1] < 0x80:
+        return 0x80 + (((x & 0x3F) << 7) | b[i + 1]), i + 2
     return None
 
 
@@ -108,7 +124,7 @@ def parse_line_header(h: bytes) -> dict[str, int] | None:
         if not mask & bit:
             continue
         if name:
-            r = read_int(h, i)
+            r = read_index(h, i)
             if r is None:
                 return None
             out[name], i = r
@@ -225,6 +241,12 @@ class Line:
 
 
 
+# Inline escapes (font changes, anchors), and the NUL byte that text never holds
+# outside them: used to reject FM7/8 candidates that are really format data.
+_ESCAPE_RE = re.compile(rb"([\x1b\x1c])[\x00-\x04].{1,2}\1", re.S)
+_CONTROL_RE = re.compile(rb"\x00")
+
+
 def _plausible_start(pre: bytes) -> bool:
     """FM7/8 check: a line follows the previous line directly, a segment header, or a cell header."""
     return not pre or parse_segment_header(pre) is not None or _CELL_END_RE.search(pre) is not None
@@ -271,7 +293,10 @@ def iter_lines(data: bytes):
         raw = data[end : end + n]
         gap = data[prev_end : m.start()]
         k = line_header_len(gap)
-        if strict and (not k or not gap[-k] or flags & 0x80 or not _plausible_start(gap[: len(gap) - k])):
+        if strict and (
+            not k or not gap[-k] or flags & 0x80 or _CONTROL_RE.search(_ESCAPE_RE.sub(b"", raw))
+            or not _plausible_start(gap[: len(gap) - k])
+        ):
             continue
         hdr = parse_line_header(gap[len(gap) - k :]) if k else {}
         prev_end = end + n
@@ -392,6 +417,7 @@ def flow_chains(segs: list[Segment]) -> list[list[Segment]]:
 
 # ----- inline text ---------------------------------------------------------
 
+FM7_FONT_ESCAPE = 0xC4  # FM7 font escape 1b 00 09 XX 1b: font index is XX - 0xc4
 _DROP = {0x0A, 0x0B, 0x0D}  # end of paragraph, end of cell/flow, soft line break or hyphen (hypothesis)
 _MAP = {0x08: "\t", 0x09: "\t", 0x11: " "}  # tab, tab, hard space
 
@@ -401,8 +427,8 @@ def decode_runs(
 ) -> tuple[list[tuple[str, int | None]], int | None]:
     """Split one line into (text, font) runs. Returns the runs and the font at the end of the line.
 
-    ``1b 02 70 XX 1b`` switches to font XX. Other escapes (anchors, object
-    references, ``1b 00 XX YY 1b``) are dropped; when ``marks`` is given, each
+    ``1b 02 70 XX 1b`` switches to font XX; in FM7, ``1b 00 09 XX 1b`` switches
+    to font XX - 0xc4. Other escapes (anchors, object references) are dropped; when ``marks`` is given, each
     anchor ``1c <k> c0 XX 1c`` is recorded there as (position in the line's text, XX).
     """
     runs: list[tuple[str, int | None]] = []
@@ -428,6 +454,9 @@ def decode_runs(
                     flush()
                     if len(payload) == 3:
                         font = payload[2]
+                elif b == 0x1B and len(payload) == 3 and payload[:2] == b"\x00\x09" and payload[2] >= FM7_FONT_ESCAPE:
+                    flush()
+                    font = payload[2] - FM7_FONT_ESCAPE
                 elif b == 0x1C and marks is not None and len(payload) == 3 and payload[1] == 0xC0:
                     flush()
                     marks.append((sum(len(t) for t, _ in runs), payload[2]))
@@ -880,7 +909,7 @@ class TagGuesser:
         if font is None:
             return []
         names = self.by_font.get(font, [])
-        for prefixes in (_REFERENCE_PREFIXES, _CELL_PREFIXES):
+        for prefixes in (REFERENCE_PREFIXES, _CELL_PREFIXES):
             kept = [n for n in names if not n.startswith(prefixes)]
             if kept:
                 names = kept

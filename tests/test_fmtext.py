@@ -39,8 +39,16 @@ class LineTests(unittest.TestCase):
         self.assertEqual(fmtext.read_int(b"\x05", 0), (5, 1))
         self.assertEqual(fmtext.read_int(b"\x84\x0f", 0), (0x40F, 2))
 
+    def test_read_index(self):
+        # Paragraph IDs: the second byte holds 7 bits, so 0x81 0x7d is followed by 0x82 0x00.
+        self.assertEqual(fmtext.read_index(b"\x05", 0), (5, 1))
+        self.assertEqual(fmtext.read_index(b"\x80\x00", 0), (128, 2))
+        self.assertEqual(fmtext.read_index(b"\x81\x7d", 0), (381, 2))
+        self.assertEqual(fmtext.read_index(b"\x82\x00", 0), (384, 2))
+        self.assertIsNone(fmtext.read_index(b"\x81\x80", 0))
+
     def test_line_header(self):
-        self.assertEqual(fmtext.parse_line_header(b"\x13\x84\x12\x0e\x98\xaa\xa9"), {"para": 0x412, "font": 0x0E})
+        self.assertEqual(fmtext.parse_line_header(b"\x13\x84\x12\x0e\x98\xaa\xa9"), {"para": 0x80 + (4 << 7 | 0x12), "font": 0x0E})
         self.assertEqual(fmtext.parse_line_header(b"\x10\x92\xaa\xa9"), {})
         self.assertIsNone(fmtext.parse_line_header(b"\x13\x84"))
 
@@ -141,6 +149,19 @@ class FM7Tests(unittest.TestCase):
     def test_lines_and_paragraphs(self):
         paras = fmtext.paragraphs(self.sample7())
         self.assertEqual([p.text for p in paras], ["First line continues.", "Body text"])
+
+    def test_rejects_candidates_holding_nul_bytes(self):
+        # Format data can look like a line record; real text never holds a NUL byte.
+        data = document(
+            b"\x00" * 64,
+            segment7(
+                1,
+                line(b"Real text\n", para=1, font=0x08, prefix=PREFIX7),
+                line(b"\x00\x01\x05\x00H", para=2, font=0x04, prefix=PREFIX7),
+            ),
+            header=HEADER7,
+        )
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["Real text"])
 
     def test_formats_and_guess(self):
         data = self.sample7()
