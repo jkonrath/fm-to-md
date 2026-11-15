@@ -9,9 +9,10 @@ from pathlib import Path
 
 from fm2md import __version__
 from fm2md.book import read_book, resolve
+from fm2md import imports
 from fm2md.config import ConfigError, load_style_map
 from fm2md.markdown import FLAVORS
-from fm2md.reader import NotImplementedYetError, UnsupportedFileError, read_document, read_variables
+from fm2md.reader import NotImplementedYetError, UnsupportedFileError, read_document
 from fm2md.signature import NotFrameMakerError, read_signature
 
 log = logging.getLogger("fm2md")
@@ -66,9 +67,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
         return USAGE
     renderer = FLAVORS[args.flavor](styles)
     try:
-        variables = read_variables(args.variables or [])
+        variables = imports.run(args.imports or []).variables
     except (NotFrameMakerError, OSError) as e:
-        log.error("variables: %s", e)
+        log.error("import: %s", e)
         return USAGE
     out_dir = Path(args.output)
     src_path = Path(args.input)
@@ -141,6 +142,18 @@ def cmd_info(args: argparse.Namespace) -> int:
     return OK
 
 
+class _ImportAction(argparse.Action):
+    """Collect --importFormats and --variables in command-line order."""
+
+    def __call__(self, parser, namespace, value, option_string=None):
+        try:
+            spec = imports.parse_spec(value) if option_string == "--importFormats" else imports.ImportSpec(Path(value), "v", True)
+        except imports.ImportSpecError as e:
+            parser.error(f"{option_string}: {e}")
+        items = list(getattr(namespace, self.dest, None) or [])
+        setattr(namespace, self.dest, items + [spec])
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="fm2md", description="Convert FrameMaker .fm/.book files to Markdown.")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -152,10 +165,22 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("-o", "--output", required=True, help="output directory")
     c.add_argument("--config", help="style mapping file (.json or .toml)")
     c.add_argument(
+        "--importFormats",
+        action=_ImportAction,
+        dest="imports",
+        metavar="[LETTERS=]FILE.fm",
+        help=(
+            "import definitions from this FrameMaker file before converting, like DZBatcher's ImportFormats "
+            f"(key letters {imports.ALL}; none means all; repeatable, later files win). "
+            "Only v (variables) changes the output so far; see README"
+        ),
+    )
+    c.add_argument(
         "--variables",
-        action="append",
+        action=_ImportAction,
+        dest="imports",
         metavar="FILE.fm",
-        help="take user variable definitions from this FrameMaker file (repeatable; later files win)",
+        help="same as --importFormats v=FILE.fm",
     )
     c.add_argument("--images", action="store_true", help="save embedded images next to each Markdown file")
     c.add_argument("--flavor", choices=sorted(FLAVORS), default="plain", help="Markdown flavor (default: plain)")
