@@ -131,7 +131,7 @@ def _from_xmp(data: bytes) -> dict[str, str]:
 
 
 def _fix_year(date: str) -> str:
-    """FrameMaker 2017 (14.0) writes the year as years since 1900: 0117-03-18 is 2017-03-18."""
+    """FM 10 and later write the year as years since 1900: 0117-03-18 is 2017-03-18."""
     m = re.match(r"(\d{4})(-.*)", date, re.S)
     if m and int(m.group(1)) < 1000:
         return f"{int(m.group(1)) + 1900:04d}{m.group(2)}"

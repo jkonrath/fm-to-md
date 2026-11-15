@@ -172,6 +172,19 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
 ## Change log
 
+- **2026-11-15 (FM7 course exercises, set O):** 37 FM 7.0 files, many in
+  German. Umlauts, ß and German quotes („“) all decode right (FrameRoman),
+  checked against a Windows text export of one chapter (127 of 132
+  paragraphs match; the rest are headers and footers) and a German PDF
+  (every line). Fixed: FM7 lines with flags-hi bit 0x04 (`06`, `46`) were
+  rejected, and the lines after them with them; one exercise lost 45
+  words. FM7 only, since FM 8 data matches those forms too. Also
+  corrected the note on XMP years: every FM 10 and later file writes
+  years since 1900, not only FM 14. Open: a generated TOC file that holds
+  authored text is skipped in books; text in graphics (callouts) is not
+  read; symbol-font characters come out as their Roman letter (an arrow
+  in Symbol shows as Æ).
+
 - **2026-11-15 (FrameMaker 14, set N):** Jon's first FM 14 files (three
   chapters with PDFs). Each chapter's first page was missing: FM 14 writes
   those lines with the 9.0 prefix `40 00` in a `40 01` file. The reader
