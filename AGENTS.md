@@ -11,11 +11,12 @@ for FM 7 to 12 documents and books: main-flow text in reading order (about
 and tables as pipe tables (most at their place in the text, the rest at the
 end of the file). `--variables` overrides stale variable text from shared
 variable files; `--images` saves embedded images.
-Paragraph tags are **exact** for FM 7 to 12 (`fm2md/catalog.py`; FM7
-checked against MIF on Jon's controlled FM 7.2 set, FM 9 to 12 against the
-PDFs; about 98% of FM 9 to 12 paragraphs, the rest keep a font guess).
-Character formats are exact for FM 7 and 8; FM 9 to 12 runs are still
-named `font-XX`. Anchored frames are skipped and
+Paragraph tags are **exact** for FM 7 and 9 to 12 (`fm2md/catalog.py`;
+FM7 checked against MIF on Jon's controlled FM 7.2 set, FM 9 to 12 against
+the PDFs; about 98% of FM 9 to 12 paragraphs, the rest keep a font guess).
+FM8 text is read (one sample book); its tags are still guessed.
+Character formats are exact for FM7; FM 8 to 12 runs are still named
+`font-XX`. Anchored frames are skipped and
 images are not placed in the text. See FORMAT_NOTES.md. The plan, constraints and phases
 come from Jon's handoff doc ("FrameMaker to Markdown Converter: Handoff").
 
@@ -148,6 +149,16 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-15 (FM8):** First FM8 sample (set G, a 52-document book).
+  FM8 uses the FM9 line layout (`40 00` prefix, FM9 object records) and its
+  own font escape `1b 03 e0 XX 1b`; it was read as FM7 and gave almost no
+  text. Also for all versions: line lengths over 127 bytes are two-byte
+  compact indexes (they cut long lines short before), and candidates
+  holding NUL bytes are rejected (binary data read as text). FM 9 to 12
+  output loses 142 garbage characters and gains the text of long lines;
+  FM10 reading order and tags are unchanged; set D still matches its MIF.
+  FM8 tags stay guessed: the slot numbering doesn't line up yet.
 
 - **2026-11-15 (FM7 text):** FM7 continuation lines with no header were
   dropped, so every wrapped paragraph lost its later lines (about half the

@@ -188,6 +188,27 @@ class FM7Tests(unittest.TestCase):
         self.assertEqual([b.tag for b in decode(data).blocks], ["Heading", "Body"])
 
 
+class LongLineAndFm8Tests(unittest.TestCase):
+    def test_line_over_127_bytes_has_a_two_byte_length(self):
+        text = b"x" * 200 + b"\n"
+        rec = bytes([0x11, 0x01, 0x05]) + b"\x40\x01\x02\x60"  # header (para 1), prefix, flags
+        n = len(text) - 0x80
+        rec += bytes([0x80 | (n >> 7), n & 0x7F]) + text
+        data = document(segment(1, rec, line(b"Next\n", para=2)))
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["x" * 200, "Next"])
+
+    def test_candidates_holding_nul_bytes_are_not_lines(self):
+        junk = bytes([0x11, 0x03, 0x05]) + b"\x40\x01\x02\x60\x06\x00\x01\x02\x03\x00\x0a"
+        data = document(segment(1, line(b"Real\n", para=1), junk, line(b"Also real\n", para=2)))
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["Real", "Also real"])
+
+    def test_fm8_uses_the_fm9_line_prefix_and_its_own_font_escape(self):
+        header = b"<MakerFile 8.0H>\r\n\x1a\x00" + b"\x00" * 40
+        self.assertEqual(fmtext.line_prefix(header), (0x40, 0x00))
+        runs, _ = fmtext.decode_runs(b"a \x1b\x03\xe0\x5c\x1bword\x1b\x03\xe0\x06\x1b b", 6, "utf-8")
+        self.assertEqual(runs, [("a ", 6), ("word", 0x5C), (" b", 6)])
+
+
 class FormatTests(unittest.TestCase):
     def test_paragraph_formats(self):
         names = [(f.name, f.font) for f in fmtext.paragraph_formats(sample())]

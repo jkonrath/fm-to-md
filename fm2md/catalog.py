@@ -1,4 +1,4 @@
-"""Exact paragraph tags (FM 7 to 12) and character formats (FM 7 and 8).
+"""Exact paragraph tags (FM 7, 9 to 12) and character formats (FM 7).
 
 Standard library only; see FORMAT_NOTES.md ("Paragraph table", "Format IDs",
 "Font records", "Catalog and overrides"). The FM 7 rules were learned from a
@@ -24,7 +24,7 @@ of properties, so a paragraph with an override gets its own record under the
 same tag name. Paragraphs point at the second kind (99.8% of paragraphs in the
 sample books).
 
-FM 9 and later font records are not decoded yet; character runs there keep a
+FM 8 and later font records are not decoded yet; character runs there keep a
 font-XX name.
 """
 
@@ -136,7 +136,8 @@ def format_ids(data: bytes) -> dict[int, Format]:
 
 # ----- paragraph table ----------------------------------------------------------
 
-_ENTRY_PROBE = re.compile(rb"(?=\x00[\x00-\x3f]..\x80?\x04\x00[\x01-\x7f]\x00\x00\x00\x00)", re.S)
+# The slot is a compact index: two bytes once a file has 128 or more formats.
+_ENTRY_PROBE = re.compile(rb"(?=\x00[\x00-\x3f]..\x80?\x04[\x00\x01](?:[\x01-\x7f]|[\x80-\xbf][\x00-\x7f])\x00\x00\x00\x00)", re.S)
 
 
 def _entry(data: bytes, i: int) -> tuple[int, int] | None:
@@ -226,7 +227,14 @@ def paragraph_table(data: bytes) -> dict[int, int]:
 
 
 def paragraph_tags(data: bytes) -> dict[int, Format]:
-    """Paragraph ID to its paragraph format (FM 7 to 12). Empty if either list isn't found."""
+    """Paragraph ID to its paragraph format (FM 7, 9 to 12). Empty if either list isn't found.
+
+    Empty for FM 8: its table and format records are found, but the slots
+    don't line up with the format numbering yet, and a wrong exact tag is
+    worse than a guess.
+    """
+    if major_version(data) == 8:
+        return {}
     ids = format_ids(data)
     return {pid: ids[slot] for pid, slot in paragraph_table(data).items() if slot in ids}
 
@@ -261,11 +269,11 @@ def _font_name(data: bytes, i: int, end: int) -> str | None:
 
 
 def font_records(data: bytes) -> dict[int, FontRecord]:
-    """Font index to font record (FM 7 and 8). Empty if the list isn't found.
+    """Font index to font record (FM 7). Empty if the list isn't found.
 
     The list is the longest run of records less than 0x60 bytes apart.
     """
-    if major_version(data) >= 9:
+    if major_version(data) >= 8:
         return {}
     chains: list[list[re.Match[bytes]]] = []
     for m in _FONT_LEAD.finditer(data):
