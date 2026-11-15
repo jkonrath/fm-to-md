@@ -25,11 +25,14 @@ How a file moves through `fm2md`, and why it is split this way.
   `(text, font)` runs; `paragraph_formats` and `TagGuesser` read format
   records and guess a paragraph's tag from its font. Version differences
   (line prefix, text encoding) are keyed on the major version here.
-- `fm2md/catalog.py`: exact tags for FM 7 and 8. `paragraph_table` maps
+- `fm2md/catalog.py`: exact paragraph tags (FM 7 to 12) and character
+  formats (FM 7 and 8). `paragraph_table` maps
   paragraph IDs to format slots, `format_ids` numbers the paragraph format
   records, `paragraph_tags` joins the two, and `font_records` and
   `character_tag` name character runs (format name, or Bold, Italic,
-  BoldItalic for overrides). All return empty for FM 9 and later.
+  BoldItalic for overrides). The format record tail differs by version
+  (`_record_skip` takes the major version); `font_records` returns empty
+  for FM 9 and later.
 - `fm2md/reader.py`: binary `.fm` → `Document`, on top of `fmtext` and
   `catalog`. Names paragraphs with the exact tag when `catalog` has one,
   else the guessed tag (or `font-XX`), and character runs from the font

@@ -6,7 +6,7 @@ import unittest
 
 from fm2md import catalog, fmtext
 from fm2md.reader import decode
-from tests.synth import HEADER7, PREFIX7, line, segment7
+from tests.synth import HEADER, HEADER7, PREFIX7, line, segment, segment7
 
 _BLOCK7 = b"\x06\x06\x01\x00\x00\x00\x00\x01\x00\x00\x01\x00\x00\x00"
 
@@ -19,6 +19,21 @@ def pgf_record(name: str, font: int, skip: int | None = None) -> bytes:
     if skip is not None:
         out += bytes([0x01, skip])
     out += b"\x00" * 5 + b"\x00\x81\x00" + catalog._PROPS_ANCHOR
+    return out + b"\x00" * 8
+
+
+_BLOCK10 = _BLOCK7 + b"\x00"
+
+
+def pgf_record10(name: str, font: int, skip: int | None = None, extra: bool = False) -> bytes:
+    """An FM 10 paragraph format record. The tail is one byte, six empty strings,
+    (FM 12: one more byte,) an optional ``<x> <skip>`` pair, seven one-byte
+    measures, a byte, a measure and a byte, ending at the property block."""
+    out = b"\x00\x00" + _BLOCK10 + bytes([font, 0, len(name)]) + name.encode()
+    out += b"\x00" + b"\x00" * 6 + (b"\x00" if extra else b"")
+    if skip is not None:
+        out += bytes([0x01, skip])
+    out += b"\x00" * 7 + b"\x00\x00\x00" + catalog._PROPS_ANCHOR
     return out + b"\x00" * 8
 
 
@@ -41,6 +56,15 @@ class FormatIdTest(unittest.TestCase):
         self.assertEqual(ids[5].font, 6)
 
 
+    def test_fm10_tail(self):
+        data = HEADER + pgf_record10("Head", 4) + pgf_record10("Para", 5, skip=3) + pgf_record10("Note", 6)
+        self.assertEqual({k: f.name for k, f in catalog.format_ids(data).items()}, {1: "Head", 2: "Para", 6: "Note"})
+
+    def test_fm12_tail_has_one_more_byte(self):
+        header = b"<MakerFile 12.0>\r\n\x1a\x00" + b"\x00" * 40
+        recs = [pgf_record10("Head", 4, extra=True), pgf_record10("Para", 5, skip=1, extra=True), pgf_record10("Note", 6, extra=True)]
+        self.assertEqual({k: f.name for k, f in catalog.format_ids(header + b"".join(recs)).items()}, {1: "Head", 2: "Para", 4: "Note"})
+
     def test_numbering_stops_at_an_unreadable_tail(self):
         broken = pgf_record("Para", 5).replace(catalog._PROPS_ANCHOR, b"\x00" * len(catalog._PROPS_ANCHOR))
         data = HEADER7 + pgf_record("Head", 4) + broken + pgf_record("Note", 6)
@@ -62,9 +86,24 @@ class ParagraphTableTest(unittest.TestCase):
         tags = catalog.paragraph_tags(data)
         self.assertEqual({k: f.name for k, f in tags.items()}, {1: "Head", 2: "Note", 3: "Para"})
 
-    def test_not_used_for_fm9_and_later(self):
-        data = b"<MakerFile 10.0>\r\n\x1a\x00" + b"\x00" * 40 + entry(0x0A0001, 1) * 3
-        self.assertEqual(catalog.paragraph_tags(data), {})
+    def test_fm10_tags(self):
+        formats = pgf_record10("Head", 4) + pgf_record10("Para", 5, skip=2) + pgf_record10("Note", 6)
+        table = entry(0x0A0001, 5) + entry(0x0A0002, 1)
+        data = HEADER + formats + b"\xff" * 8 + table + b"\xff" * 16
+        self.assertEqual({k: f.name for k, f in catalog.paragraph_tags(data).items()}, {1: "Note", 2: "Head"})
+
+    def test_entries_of_other_types_mixed_unique_ids_and_long_values(self):
+        # type 1c with b1 = 80 90, then a type 04 entry with another unique-ID high
+        # byte, then one whose slot is the two-byte index 80 01 (0x81).
+        first = b"\x00\x19\x00\x01\x1c\x00\x02\x80\x90\x00\x00\x00"
+        last = b"\x00\x08\x00\x03\x04\x00\x80\x01\x00\x00\x00\x00"
+        table = first + entry(0x080002, 1) + last
+        data = HEADER + b"\xff" * 16 + table + b"\xff" * 16
+        self.assertEqual(catalog.paragraph_table(data), {1: 2, 2: 1, 3: 0x81})
+
+    def test_zero_padding_is_not_an_entry(self):
+        data = HEADER + b"\x00" * 64 + entry(0x0A0001, 1) + entry(0x0A0002, 2) + b"\xff" * 16
+        self.assertEqual(catalog.paragraph_table(data), {1: 1, 2: 2})
 
 
 class FontRecordTest(unittest.TestCase):
@@ -108,6 +147,16 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(body.tag, "Body")
         runs = [(r.text, r.char_tag) for r in body.runs]
         self.assertEqual(runs, [("Some ", None), ("stress", "Emphasis"), (" and ", None), ("weight", "Bold")])
+
+
+class Fm10ReaderTest(unittest.TestCase):
+    def test_exact_tags(self):
+        # Same font for both, so guessing from fonts couldn't tell them apart.
+        lines = segment(1, line(b"Overview\n", para=1, font=0x03), line(b"Some text\n", para=2, font=0x03))
+        formats = pgf_record10("Heading", 3) + pgf_record10("Body", 3)
+        table = entry(0x0A0001, 1) + entry(0x0A0002, 2)
+        data = HEADER + b"\x00" * 64 + lines + formats + b"\xff" * 8 + table + b"\xff" * 8
+        self.assertEqual([b.tag for b in decode(data).blocks], ["Heading", "Body"])
 
 
 class Fm7FontEscapeTest(unittest.TestCase):

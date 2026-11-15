@@ -1,8 +1,10 @@
-"""Exact paragraph tags and character formats for FM 7 and 8 files.
+"""Exact paragraph tags (FM 7 to 12) and character formats (FM 7 and 8).
 
 Standard library only; see FORMAT_NOTES.md ("Paragraph table", "Format IDs",
-"Font records"). Everything here was learned from a controlled FM 7.2 set and
-checked against the MIF that FrameMaker saved alongside it.
+"Font records", "Catalog and overrides"). The FM 7 rules were learned from a
+controlled FM 7.2 set and checked against the MIF FrameMaker saved alongside
+it; FM 9, 10 and 12 use the same scheme with different record tails, checked
+against the PDFs built from the same books.
 
 * Every paragraph has an entry in the *paragraph table*. A line's paragraph ID
   (line header field 0x01) is the entry's 1-based position, counting the gaps
@@ -15,17 +17,23 @@ checked against the MIF that FrameMaker saved alongside it.
   plus 3. A record carries the weight and angle, and the character tag name
   when the text uses a named character format (:func:`font_records`).
 
-FM 9 and later number paragraphs differently; the reader keeps guessing their
-tags from fonts (fmtext.TagGuesser).
+The format records are of two kinds. Records with no font index are the
+paragraph catalog (the formats a writer picks from). Records with a font index
+are the formats paragraphs actually use: FrameMaker keeps one per distinct set
+of properties, so a paragraph with an override gets its own record under the
+same tag name. Paragraphs point at the second kind (99.8% of paragraphs in the
+sample books).
+
+FM 9 and later font records are not decoded yet; character runs there keep a
+font-XX name.
 """
 
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass
 
-from fm2md.fmtext import Format, major_version, paragraph_formats, read_index
+from fm2md.fmtext import Format, major_version, paragraph_formats, read_index, read_int
 
 # ----- format IDs ---------------------------------------------------------------
 
@@ -52,30 +60,51 @@ def _five_measures(b: bytes, i: int, ff: int) -> int | None:
     return i
 
 
-def _record_skip(data: bytes, tail: int, limit: int) -> int | None:
+def _record_skip(data: bytes, tail: int, limit: int, major: int) -> int | None:
     """IDs skipped after a format record whose name ends at ``tail``.
 
-    The tail is two bytes, five length-prefixed strings (text above and below,
-    numbering, next tag, run-in punctuation), an optional ``<x> <skip>`` pair,
-    then five measures and the property block.
+    The tail is one byte, six length-prefixed strings (the first names the
+    frame above, the last is the run-in punctuation), an optional
+    ``<x> <skip>`` pair, then measures and the property block:
+
+    * FM 7 and 9: five measures, one byte whose successor is 0x80 to 0xbf,
+      and the property block within 14 bytes (``fits``).
+    * FM 10 and 12: six measures, then measure, byte, measure, byte, ending
+      exactly at the property block (``lands``). FM 12 has one more byte
+      before the pair.
     """
     anchor = data.find(_PROPS_ANCHOR, tail, limit)
     if anchor < 0:
         return None
-    i = tail + 2
-    for _ in range(5):
+    i = tail + 1
+    for _ in range(6):
         if i >= anchor:
             return None
         i += 1 + data[i]
+    if major >= 12:
+        i += 1
 
-    def fits(e: int | None) -> bool:
+    def fits(j: int, ff: int) -> bool:
+        e = _five_measures(data, j, ff)
         return e is not None and e < anchor and anchor - e <= 14 and 0x80 <= data[e + 1] < 0xC0
 
-    for ff in (5, 4):  # a measure that starts with 0xff is 4 or 5 bytes
-        if fits(_five_measures(data, i, ff)):
-            return 0
-        if i + 1 < anchor and fits(_five_measures(data, i + 2, ff)):
-            return data[i + 1]
+    def lands(j: int, ff: int) -> bool:
+        for _ in range(7):
+            if j >= anchor:
+                return False
+            j = _measure(data, j, ff)
+        j += 1
+        if j >= anchor:
+            return False
+        return _measure(data, j, ff) + 1 == anchor
+
+    rules = (lands, fits) if major >= 10 else (fits, lands)
+    for rule in rules:
+        for ff in (5, 4):  # a measure that starts with 0xff is 4 or 5 bytes
+            if rule(i, ff):
+                return 0
+            if i + 1 < anchor and rule(i + 2, ff):
+                return data[i + 1]
     return None
 
 
@@ -86,15 +115,18 @@ def format_ids(data: bytes) -> dict[int, Format]:
     later ID depends on it.
     """
     out: dict[int, Format] = {}
-    formats = paragraph_formats(data)
+    major = major_version(data)
+    formats: list[Format] = []
+    for f in paragraph_formats(data):
+        if formats and f.offset < formats[-1].end:
+            continue  # a format block inside the previous record's tail, not a record
+        formats.append(f)
     cur = 0
     for k, f in enumerate(formats):
         if k == 0:
             cur = 1
         else:
-            prev = formats[k - 1]
-            tail = data.find(prev.name.encode("ascii"), prev.offset) + len(prev.name)
-            skip = _record_skip(data, tail, f.offset)
+            skip = _record_skip(data, formats[k - 1].end, f.offset, major)
             if skip is None:
                 break  # the IDs from here on are unknown; those paragraphs keep the font guess
             cur += 1 + skip
@@ -104,38 +136,42 @@ def format_ids(data: bytes) -> dict[int, Format]:
 
 # ----- paragraph table ----------------------------------------------------------
 
-_ENTRY_PROBE = re.compile(rb"(?=\x00(.)..\x80?\x04\x00[\x01-\x7f]\x00\x00\x00\x00)", re.S)
+_ENTRY_PROBE = re.compile(rb"(?=\x00[\x00-\x3f]..\x80?\x04\x00[\x01-\x7f]\x00\x00\x00\x00)", re.S)
 
 
-def _entry(data: bytes, i: int, hi: int) -> tuple[int, int] | None:
+def _entry(data: bytes, i: int) -> tuple[int, int] | None:
     """One paragraph-table entry at ``i``: (format slot, end).
 
-    ``00 <uid:3> [80] <type> <flag> <slot> <b1> <n> <n bytes> <string> <b3>``;
-    the slot is a compact integer.
+    ``00 <unique ID: 3 bytes> [80] <type> <flag> <slot> <b1> <n> <n bytes>
+    <string> <b3>``; the slot is a compact index. Types 04, 06, 0c, 1c, 1e and
+    44 seen; 04 is by far the most common.
     """
-    if i + 8 >= len(data) or data[i] != 0 or data[i + 1] != hi:
+    if i + 8 >= len(data) or data[i] != 0 or data[i + 1] >= 0x40:
         return None
     j = i + 4
     if data[j] == 0x80:
         j += 1
-    if j + 4 >= len(data):
+    if not 0 < data[j] < 0x80 or j + 4 >= len(data):
         return None
     r = read_index(data, j + 2)
     if r is None:
         return None
-    slot, j = r[0], r[1] + 1
-    n = data[j]
-    if n > 8:
+    slot = r[0]
+    b1 = read_int(data, r[1])  # a compact integer too: 80 xx occurs
+    if b1 is None:
         return None
-    j += 1 + n
+    j = b1[1]
+    if j >= len(data) or data[j] > 8:
+        return None
+    j += 1 + data[j]
     if j >= len(data):
         return None
     j += 1 + data[j] + 1
     return (slot, j) if j <= len(data) else None
 
 
-def _walk(data: bytes, start: int, hi: int) -> dict[int, int]:
-    """Paragraph ID to format slot, reading entries from ``start``.
+def _walk(data: bytes, start: int) -> tuple[dict[int, int], int]:
+    """Paragraph ID to format slot, reading entries from ``start``; also the end offset.
 
     Entries come in blocks; a 1-4 byte block header between them ends in the
     number of IDs to skip.
@@ -143,45 +179,54 @@ def _walk(data: bytes, start: int, hi: int) -> dict[int, int]:
     out: dict[int, int] = {}
     i, pid = start, 1
     while True:
-        e = _entry(data, i, hi)
+        e = _entry(data, i)
         if e is None:
             for k in (1, 2, 3, 4):
-                if data[i + k : i + k + 1] == b"\x00" and _entry(data, i + k, hi):
+                if data[i + k : i + k + 1] == b"\x00" and _entry(data, i + k):
                     pid += data[i + k - 1]
                     i += k
                     break
             else:
-                return out
+                return out, i
             continue
         out[pid] = e[0]
         pid += 1
         i = e[1]
 
 
+def _back_up(data: bytes, i: int) -> int:
+    """Step back from entry ``i`` over entries that end right before it.
+
+    The probe only finds entries of type 04, so a table that starts with
+    another type would otherwise be read from its first type-04 entry.
+    """
+    while True:
+        for j in range(i - 6, max(i - 64, -1), -1):
+            e = _entry(data, j)
+            if e is not None and e[1] == i:
+                i = j
+                break
+        else:
+            return i
+
+
 def paragraph_table(data: bytes) -> dict[int, int]:
-    """Paragraph ID (line header field 0x01) to format slot; empty if not found."""
-    probe = Counter(m.group(1) for m in _ENTRY_PROBE.finditer(data, 0, 0x200000))
-    if not probe:
-        return {}
-    hi = probe.most_common(1)[0][0][0]
-    starts = re.finditer(rb"(?=\x00" + re.escape(bytes([hi])) + rb"..\x80?\x04[\x00-\x0f])", data, re.S)
+    """Paragraph ID (line header field 0x01) to format slot; empty if not found.
+
+    The longest run of entries wins.
+    """
     best: dict[int, int] = {}
-    seen: set[int] = set()
-    for m in starts:
-        s = m.start()
-        if s in seen:
-            continue
-        table = _walk(data, s, hi)
-        seen.add(s)
+    pos = 0
+    while (m := _ENTRY_PROBE.search(data, pos)) is not None:
+        table, end = _walk(data, _back_up(data, m.start()))
         if len(table) > len(best):
             best = table
+        pos = max(end, m.start() + 1)
     return best
 
 
 def paragraph_tags(data: bytes) -> dict[int, Format]:
-    """Paragraph ID to its paragraph format, for FM 7 and 8. Empty for other versions."""
-    if major_version(data) >= 9:
-        return {}
+    """Paragraph ID to its paragraph format (FM 7 to 12). Empty if either list isn't found."""
     ids = format_ids(data)
     return {pid: ids[slot] for pid, slot in paragraph_table(data).items() if slot in ids}
 

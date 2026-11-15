@@ -11,10 +11,11 @@ for FM 7 to 12 documents and books: main-flow text in reading order (about
 and tables as pipe tables (most at their place in the text, the rest at the
 end of the file). `--variables` overrides stale variable text from shared
 variable files; `--images` saves embedded images.
-For FM 7 and 8, paragraph tags and character formats are **exact**
-(`fm2md/catalog.py`, checked against MIF on Jon's controlled FM 7.2 set).
-For FM 9 to 12 they are still **guessed** from each paragraph's main font,
-and character runs are named `font-XX`. Anchored frames are skipped and
+Paragraph tags are **exact** for FM 7 to 12 (`fm2md/catalog.py`; FM7
+checked against MIF on Jon's controlled FM 7.2 set, FM 9 to 12 against the
+PDFs; about 98% of FM 9 to 12 paragraphs, the rest keep a font guess).
+Character formats are exact for FM 7 and 8; FM 9 to 12 runs are still
+named `font-XX`. Anchored frames are skipped and
 images are not placed in the text. See FORMAT_NOTES.md. The plan, constraints and phases
 come from Jon's handoff doc ("FrameMaker to Markdown Converter: Handoff").
 
@@ -147,6 +148,19 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-15 (later):** Exact paragraph tags for FM 9, 10 and 12, from
+  Jon's third sample set (FM10 books with PDFs). Same paragraph table and
+  format numbering as FM7; the format record tail differs (FM10 and 12:
+  one byte, six strings, seven measures; FM12 one more byte; FM9 uses the
+  FM7 block) and table entries vary more (any unique-ID high byte, other
+  types, two-byte values). Found how the file stores the catalog versus
+  overrides: catalog records have no font index, and paragraphs point at
+  separate in-use records, one per distinct set of properties, so an
+  override is a second record under the same tag (FORMAT_NOTES.md,
+  "Catalog and overrides"). FM 9+ character runs still `font-XX`: the font
+  list is found but the index rule is not settled. Set D still matches its
+  MIF and FM10 reading order is unchanged.
 
 - **2026-11-15:** Exact FM7 tags and character formats, from Jon's
   controlled FM 7.2 set (13 one-change variants with MIF). New
