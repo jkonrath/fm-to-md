@@ -149,6 +149,16 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
 ## Change log
 
+- **2026-11-15 (fiction set):** Jon's FM7 fiction anthology (set F) showed
+  the format block match was too strict: display weights (0a, 0c) and
+  nonzero block bytes 4 and 5 hid records and shifted every later format
+  ID, so story text came out as reference-page tags. Loosened the match;
+  set F tags now line up with their fonts, set D still matches its MIF,
+  and one FM10 chapter's code and list paragraphs are corrected. Set F
+  also confirms the catalog/in-use split in FM7. Open: some FM7 italic
+  runs use fonts past the font list the reader finds (FORMAT_NOTES.md,
+  "Next steps").
+
 - **2026-11-15 (later):** Exact paragraph tags for FM 9, 10 and 12, from
   Jon's third sample set (FM10 books with PDFs). Same paragraph table and
   format numbering as FM7; the format record tail differs (FM10 and 12:

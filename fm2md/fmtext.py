@@ -44,9 +44,9 @@ _INT = rb"(?:[\x80-\xbf].|[\x00-\x7f])"
 _CELL_END_RE = re.compile(rb"\x05[\x10\x14](" + _INT + rb")" + _INT + rb"\x00(" + _INT + rb")(.)$", re.S)
 
 # Paragraph and character format records start with this block.
-_FORMAT_RE = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x01]\x00\x00.\x00\x00\x00\x00", re.S)
+_FORMAT_RE = re.compile(rb"\x06[\x01-\x0f][\x00-\x0f]\x00[\x00-\x0f]{2}\x00[\x00\x01]\x00\x00.\x00\x00\x00\x00", re.S)
 # FM7 has one zero byte fewer at the end of the block.
-_FORMAT_RE7 = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x01]\x00\x00.\x00\x00\x00", re.S)
+_FORMAT_RE7 = re.compile(rb"\x06[\x01-\x0f][\x00-\x0f]\x00[\x00-\x0f]{2}\x00[\x00\x01]\x00\x00.\x00\x00\x00", re.S)
 
 # Names FrameMaker uses on its own reference pages and for table cells.
 REFERENCE_PREFIXES = ("Mapping Table",)

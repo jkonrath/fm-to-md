@@ -174,6 +174,21 @@ class FormatTests(unittest.TestCase):
         names = [(f.name, f.font) for f in fmtext.paragraph_formats(sample())]
         self.assertEqual(names, [("Heading", 0x30), ("Body", 0x20), ("TableBody", 0x20)])
 
+    def test_format_blocks_with_other_weights_and_flags(self):
+        # Display faces have weights besides 05, 06 and 09, and block bytes 4
+        # and 5 are not always zero (header and footer formats).
+        blocks = [
+            b"\x06\x0a\x01\x00\x00\x00\x00\x01\x00\x00\x01\x00\x00\x00",
+            b"\x06\x06\x05\x00\x00\x02\x00\x01\x00\x00\x02\x00\x00\x00",
+            b"\x06\x06\x01\x00\x01\x00\x00\x01\x00\x00\x01\x00\x00\x00",
+        ]
+        data = HEADER7 + b"".join(
+            b"\x00\x00" + blk + bytes([font, 0, len(name)]) + name.encode() + b"\x00" * 30
+            for blk, font, name in zip(blocks, (2, 13, 23), ("Chapter Title", "subtitle", "Footer-R"))
+        )
+        got = [(f.name, f.font) for f in fmtext.paragraph_formats(data)]
+        self.assertEqual(got, [("Chapter Title", 2), ("subtitle", 13), ("Footer-R", 23)])
+
     def test_guess_prefers_non_table_names(self):
         g = fmtext.TagGuesser.from_data(sample())
         self.assertEqual(g.candidates(0x20), ["Body"])
