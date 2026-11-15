@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 _PREFIX = {7: (0x00, 0x00), 8: (0x40, 0x00), 9: (0x40, 0x00), 10: (0x40, 0x01), 11: (0x40, 0x01), 12: (0x40, 0x01)}
 _P2_EXTRA = 0x10
 _P2_EXTRA8 = 0x80  # seen in FM8 files (structured ones most), mostly on lines over 127 bytes
+_ALT_CONTROL_RE = re.compile(rb"[\x00-\x05\x07]")  # text bytes no real line holds (06 is a soft hyphen)
 _FLAGS_HI = b"\x00\x02\x10\x12\x20\x22\x40\x42"
 
 PARA_START = 0x20
@@ -276,8 +277,11 @@ def line_prefix(data: bytes) -> tuple[int, int]:
 def iter_lines(data: bytes):
     """Yield (Line, gap before it) for each text-line record, in storage order."""
     p1, p2 = line_prefix(data)
+    p2s = [p2, p2 | _P2_EXTRA, p2 | _P2_EXTRA8, p2 | _P2_EXTRA | _P2_EXTRA8]
+    if p2 & 0x01:  # FM 14 (and maybe 13) mixes in some 9.0-style lines (40 00 ...)
+        p2s += [x & ~0x01 for x in p2s]
     pat = re.compile(
-        re.escape(bytes([p1])) + b"[" + re.escape(bytes([p2, p2 | _P2_EXTRA, p2 | _P2_EXTRA8, p2 | _P2_EXTRA | _P2_EXTRA8])) + b"]"
+        re.escape(bytes([p1])) + b"[" + re.escape(bytes(p2s)) + b"]"
         b"([" + re.escape(_FLAGS_HI) + b"])(.)(.)",
         re.S,
     )
@@ -285,7 +289,7 @@ def iter_lines(data: bytes):
     # candidate only counts when a line header sits right before it, and the
     # search must not consume bytes, so a rejected zero run can't hide a real line.
     strict = p1 == 0
-    if strict:
+    if strict or p2 & 0x01:
         pat = re.compile(b"(?=" + pat.pattern + b")", re.S)
     prev_end = 0
     prev_open = False  # the last line yielded continues its paragraph
@@ -305,9 +309,12 @@ def iter_lines(data: bytes):
         # An FM7/8 line that continues a paragraph can have an empty header:
         # nothing changes from the line before, so it follows that line directly.
         continuation = not gap and prev_open and not flags & 0x20
-        if strict and (
+        # The other-prefix lines of FM 14 are checked as strictly as FM7/8 ones:
+        # on their own, 40 00 also matches inside FM 10 binary data.
+        alt = (data[m.start() + 1] ^ p2) & 0x01
+        if (strict or alt) and (
             (not continuation and (not k or not gap[-k]))
-            or _CONTROL_RE.search(_ESCAPE_RE.sub(b"", raw))
+            or (_ALT_CONTROL_RE if alt else _CONTROL_RE).search(_ESCAPE_RE.sub(b"", raw))
             or not _plausible_start(gap[: len(gap) - k])
         ):
             continue

@@ -27,10 +27,11 @@ only: never paste document text or other content from a sample here.
 | H | about 30 books of developer guides and API references, with XHTML output (an older text version) for some books; no PDF or MIF; several use conditional text | 7.0H |
 | L | 11 controlled FM 7.2 test files (k01 to k11: conditional text, character formats, frame and image, footnotes, tables, cross-references, markers, lists, special characters, paragraph overrides, a long flow), made in FM 7.2 from MIFs written for the project, each with the input MIF and a PDF | 7.0H (saved by FM 7.2) |
 | M | one short document with the MIF and an RTF export (Mif2Go) saved from it; uses conditional text (one condition shown, one hidden) | 8.0H (MIF from FM 8.0p277) |
+| N | three chapters of a medical-topic manual (FrameMaker 2017), each with its PDF | 14.0 |
 | D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
-10.0 vs 12.0 comparisons possible. No samples yet from 6 or 11.
+10.0 vs 12.0 comparisons possible. No samples yet from 6, 11 or 13.
 
 ## How to explore
 
@@ -144,6 +145,15 @@ Text is stored **one laid-out line at a time**. Each line record is:
 - Binary data elsewhere in the file can look like a line record. A
   candidate whose text holds a NUL byte (outside escapes) is not a line, in
   every version.
+  FM 14 (set N) writes most lines `40 01 02 ...` but some, among them
+  each chapter's first page, `40 00 00 ...`, the 9.0 form. Files whose
+  prefix is `40 01` also accept `40 00` lines, checked as strictly as FM7
+  ones (a line header right before it, no bytes below 0x08 but `06` in the
+  text) and searched for without consuming bytes: `40 00` also occurs in
+  FM 10 binary data, where a false match there hid the real line that
+  overlapped it. Over the 498 older samples this adds text in 21 files
+  (cover pages, variable tables, a roadmap) and loses none; set N gets its
+  first pages back.
   `P2` can also have bit `0x10` set (`40 11`); generated TOC entries all
   do. Missing that form dropped every line of a generated list.
   `P2` can also have bit `0x80` set, in every version (`00 80` in FM7,
@@ -374,6 +384,8 @@ Two structures hold File > File Info and the document dates.
   the count is 0. It agreed with the XMP packet on all 13 samples. The
   same shape occurs elsewhere (a TOC file has element names in it 666
   bytes in), so only a record in the first 600 bytes counts.
+- FrameMaker 2017 (14.0, set N) writes the year as years since 1900
+  (`0117-03-18T13:36:53-04:00`); a year below 1000 gets 1900 added.
 - The dates change on every save, so a .fm file and a MIF saved from it
   at another time differ there (set L, set M).
 
@@ -735,17 +747,30 @@ same (`<MakerFile 4.0K>`), but the binary layout is a different family:
 
 | Version | Line prefix | Text | Notes |
 | --- | --- | --- | --- |
+| 14.0 | `40 01`, some lines `40 00` | UTF-8 | set N (FrameMaker 2017); text and tables; paragraph tags guessed (see Next steps) |
 | 12.0 | `40 01` | UTF-8 | sample A; exact paragraph tags |
 | 10.0 | `40 01` | UTF-8 | sets B and E; reading order tested; exact paragraph tags |
 | 9.0H | `40 00` | UTF-8 | sets B, E (templates) and J; exact paragraph tags |
 | 7.0H | `00 00` | FrameRoman | sets B, C, D, F and H; exact paragraph tags and character formats (sets C and D) |
 | 8.0H | `40 00` | UTF-8 | sets G, I and M; text and tables; exact paragraph tags when checked (set M against its MIF), else guessed; font escape `1b 03 e0 XX 1b` |
 | 4.0K | none (fixed-width LE records) | FrameRoman | set K; text only, separate reader (see FM4) |
-| 6, 11 | not seen | | |
+| 6, 11, 13 | not seen | | |
 
 ## Next steps
 
-1. **Structured FM8 (set I).** Body segments there use FM7's object type
+1. **FM 14 paragraph tags (set N).** The format records' tails parse as
+   FM 12's with two more bytes before the measures, and the first record
+   is ID 3 (the low slots then agree with the text fonts: 24 of 25
+   paragraphs), but the `<x> <skip>` pairs don't add up past the first
+   few records: body text lands on a catalog record. Tags stay guessed
+   from fonts until an FM 14 file with its MIF settles the numbering.
+2. **Reference pages in the output.** Index and TOC set-up flows
+   (`<$pagenum>`, `Level1IX`, the sort order string) and the master-page
+   mapping table come out after the main text, in set N and in 25 older
+   samples: their segments have the body object type (0x11), and the
+   text-flow list doesn't name them. Telling reference pages from body
+   pages needs the page records.
+3. **Structured FM8 (set I).** Body segments there use FM7's object type
    0x03 (`0f 3b XX 00 03`), not 0x11; the converter now takes 0x03 in FM8
    before a segment header (elsewhere the pattern also matches inside
    text), and only when such segments outnumber 0x11 ones: set G has a
@@ -761,32 +786,32 @@ same (`<MakerFile 4.0K>`), but the binary layout is a different family:
    The PDF is tagged, and its role map names the paragraph tags in use,
    but the page content is marked as spans, so it can't check tags
    paragraph by paragraph.
-2. **FM8 paragraph tags in set G.** Set M settled FM8 tags for small
+4. **FM8 paragraph tags in set G.** Set M settled FM8 tags for small
    files (exact, checked against its MIF). Set G's files have over 128
    formats and two-byte slots, and its slots don't line up with the format
    numbering, so the font check keeps the guess there. No constant offset
    fixes it (the best lines up 38 of 229). An FM8 file with more than 128
    formats and its MIF would settle it.
-3. **FM7 font list in set F.** Italic runs that the PDF shows in an
+5. **FM7 font list in set F.** Italic runs that the PDF shows in an
    italic face use font indexes past the end of the list the reader finds
    (for example 26, 31, 35), so they come out plain. The list there has
    two-byte family values (`80 39`) and leads starting `00 00`, which the
    FM7 lead pattern rejects, and the catalog sits between in-use records.
-4. **Font index to font record for FM 9 and later**, so character runs
+6. **Font index to font record for FM 9 and later**, so character runs
    get names. The list is found (see "Font records"); the indexes in use
    go past it. A one-change pair saved by FM 10 (one word given a named
    character format, another made bold by hand) would settle it.
-5. **What an override changed.** Diff an in-use record against the
+7. **What an override changed.** Diff an in-use record against the
    catalog record of the same name; needs the property layout of a record.
-6. **Anchor number to object.** Set D shows the table ID in a table anchor;
+8. **Anchor number to object.** Set D shows the table ID in a table anchor;
    frames, markers and variables still need checking. Solving it places
    the remaining tables and the images.
-7. Conditional text: hidden text is now dropped (see "Conditional
+9. Conditional text: hidden text is now dropped (see "Conditional
    text"). Still open: the condition catalog and which condition a shown
    run carries, which a "show all" option would need. Also in set H: the tail skip rule in format numbering ("fits") misreads
    some skips as 18, so some tags shift (for example a Head1 read as
    Body); trying "lands" first for FM7 fixed some files and broke more
    (XHTML tag agreement fell from 425 to 373 paragraphs), so it stays.
-8. Remaining reading-order gaps: missed segment headers, duplicates.
-9. Straddled cells are written as empty cells; nested structure in cells
+10. Remaining reading-order gaps: missed segment headers, duplicates.
+11. Straddled cells are written as empty cells; nested structure in cells
    (lists) is flattened to `<br>`-separated lines.

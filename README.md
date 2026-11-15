@@ -5,11 +5,11 @@ to Markdown. It reads the binary format directly, so FrameMaker is not needed.
 It uses only the Python standard library.
 
 **Status:** early proof of concept. `convert` writes the main text flow of
-FrameMaker 7 to 12 documents and books in reading order, with character
+FrameMaker 7 to 12 and 14 (2017) documents and books in reading order, with character
 formatting and tables. Paragraph tags are read exactly for FrameMaker 7
 and 9 to 12 (a few paragraphs, mostly on covers, fall back to a guess from
 their font); FrameMaker 8 tags are exact in smaller files and guessed in
-files where they can't be checked. Conditional text is marked with HTML
+files where they can't be checked; FrameMaker 14 tags are guessed. Conditional text is marked with HTML
 comments that name the condition; hidden text is kept inside a comment. Character formats (named
 ones, plus Bold, Italic and BoldItalic for manual overrides) are read
 exactly for 7; for 8 to 12 they are named `font-XX`. Some tables can't be placed yet and

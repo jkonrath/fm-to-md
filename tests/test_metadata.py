@@ -85,6 +85,10 @@ class InfoTests(unittest.TestCase):
     def test_no_packet_no_record(self):
         self.assertEqual(metadata.document_info(HEADER + b"\x00" * 64), {})
 
+    def test_fm2017_years_since_1900(self):
+        packet = xmp(attrs=False).replace(b"2001-02-03", b"0117-02-03")
+        self.assertEqual(metadata.document_info(HEADER + packet)["created"], "2017-02-03T04:05:06.0Z")
+
     def test_entities_are_refused(self):
         bad = xmp(DC).replace(b"<x:xmpmeta", b"<!DOCTYPE x [<!ENTITY a 'b'>]><x:xmpmeta")
         self.assertEqual(metadata.document_info(HEADER + bad), {})
