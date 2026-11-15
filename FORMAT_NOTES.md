@@ -18,7 +18,7 @@ only: never paste document text or other content from a sample here.
 | A | one document, no PDF | 12.0 |
 | B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
 | C | controlled reference: one small document made by Jon, with its PDF | 7.0H (saved by FM 7.0) |
-| K | four newsletter issues with PDFs (the PDFs made by FrameMaker 7.0 from these files); first look only, not supported | 4.0K |
+| K | four newsletter issues with PDFs (the PDFs made by FrameMaker 7.0 from these files); text read by fm2md/fm4.py | 4.0K |
 | J | one book (12 documents) of a scripting-language reference, with the Word document the book was made from (not FrameMaker output; no PDF) | 9.0H |
 | I | one structured (XML-based) book: an API reference built from Doxygen XML (10 documents), with the book's PDF, plus the EDD, read/write rules and templates | 8.0H |
 | G | one book (52 documents) of a product manual, no PDF | 8.0H |
@@ -581,24 +581,40 @@ Checked against set C. The structures are the FM10 ones with these changes:
   side by side, run together.
 - Text is FrameRoman (decoded as mac_roman): curly quotes decode correctly.
 
-## FM4 (4.0K), first look
+## FM4 (4.0K)
 
-Set K only; the converter does not read FM4. The signature line is the
+Set K only; `fm2md/fm4.py` reads the text. The signature line is the
 same (`<MakerFile 4.0K>`), but the binary layout is a different family:
 
 - **Fixed-width little-endian integers**, not compact integers. A line of
-  text is `XX 0a YY 08 <2 bytes> <length, 16-bit LE> <text>`, after a
-  14-byte record of 16-bit and 32-bit fields (positions, hypothesis).
+  text is one 22-byte header and its text:
+  `<y> <ascent> <descent> <flags u16> <paragraph u16> <font u16> <u16> <length u16>`.
+  y, ascent and descent are 16.16 fixed point, fraction first (`fc ff 92 00`
+  is 146.99). The u16 before
+  the length is not decoded (it varies like left-over bytes).
+- **Flags** use the later versions' bits: 0x20 first line of a paragraph,
+  0x40 last line; 0x06, 0x200, 0x400 and 0x8000 also occur. Lines of one
+  paragraph share the paragraph number.
+- **Font** is 0x800 plus the index that inline escapes use: `1b 08 XX 1b`
+  switches to font XX mid-line (`1b 08 35 1b` back to the body font 0x835
+  in set K). `06` ends a line broken inside a word (discretionary hyphen),
+  `08` and `09` are tabs, `0a` ends a paragraph, `0b` a flow.
+- **Format records** are about 140 bytes each, start `00 00 6d 07`, and hold
+  the length-prefixed format name about 22 bytes in (catalog and in-use
+  records, as in later versions). Nothing found yet links a line or
+  paragraph number to one, so tags are guessed from text size.
+- **Reading order**: storage order is reading order within a flow and mostly
+  across flows (96% of adjacent paragraphs in set K). No segment numbering
+  like FM 7+ was found; multi-column pages and side flows (letters in a
+  newsletter's margin) are where storage and page order differ.
 - Text is FrameRoman, like FM7, with lines stored one by one in storage
   order, so paragraphs would be rebuilt from line records as in later
   versions.
-- A 15-line probe that reads only that line pattern finds text of which
-  about 96% is in the PDFs, and covers 52 to 89% of the PDF's lines per
-  file (multi-column pages and missed variants account for the rest).
-
-So text extraction looks feasible as a separate reader (`fm2md/fm4.py`),
-with its own segment, reading-order, format and table decoding to work
-out. Nothing of the FM7 reader carries over except the overall model.
+- False matches are rejected by range: y within 0 to 2000 points, ascent
+  2 to 72, descent no larger than ascent, only known flag bits, a real
+  paragraph number (not ffff), and no NUL byte in the text. With that, the
+  reader covers 99.9% of the PDF lines in set K.
+- Tables, anchored frames and variables in FM4 are not decoded.
 
 ## Differences between versions
 
@@ -609,7 +625,7 @@ out. Nothing of the FM7 reader carries over except the overall model.
 | 9.0H | `40 00` | UTF-8 | sets B, E (templates) and J; exact paragraph tags |
 | 7.0H | `00 00` | FrameRoman | sets B, C, D, F and H; exact paragraph tags and character formats (sets C and D) |
 | 8.0H | `40 00` | UTF-8 | sets G and I; text and tables; tags guessed (see Next steps); font escape `1b 03 e0 XX 1b` |
-| 4.0K | none (16-bit LE lengths) | FrameRoman | set K; not supported (see FM4, first look) |
+| 4.0K | none (fixed-width LE records) | FrameRoman | set K; text only, separate reader (see FM4) |
 | 6, 11 | not seen | | |
 
 ## Next steps

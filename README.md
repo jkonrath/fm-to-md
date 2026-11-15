@@ -11,7 +11,9 @@ and 9 to 12 (a few paragraphs, mostly on covers, fall back to a guess from
 their font); FrameMaker 8 tags are still guessed. Character formats (named
 ones, plus Bold, Italic and BoldItalic for manual overrides) are read
 exactly for 7; for 8 to 12 they are named `font-XX`. Some tables can't be placed yet and
-are written at the end of the file after a comment. Anchored frames are
+are written at the end of the file after a comment. FrameMaker 4 files
+get their text only: paragraphs in stored order, with headings guessed from
+text size. Anchored frames are
 skipped; embedded images can be saved but are not placed in the text. See
 [FORMAT_NOTES.md](FORMAT_NOTES.md).
 
