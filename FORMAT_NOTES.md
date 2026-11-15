@@ -252,9 +252,9 @@ Paragraphs are not stored in reading order, but they are stored in
   - a one-segment 0x02 flow is kept only when it is the main flow;
   - a one-segment flow holding building blocks (`<$`) is ranked below
     the others, as it is a reference page.
-  Before this, about 180 of 498 sample files lost their first page (the
-  body started at seq 2) or showed a reference page instead of a
-  generated TOC. Against the PDFs (sets B, E, F, I): 6,300 more characters
+  The change touches 181 of 498 sample files, mostly by bringing back a
+  first page (the body had started at seq 2) or a generated TOC that a
+  reference page had replaced. Against the PDFs (sets B, E, F, I): 6,300 more characters
   found, 1,200 fewer not in the PDF, adjacent paragraphs in order 88.0%
   instead of 87.7%. The same rule fixes set I's missing first section.
 

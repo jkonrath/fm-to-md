@@ -157,7 +157,7 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   reference-page frames share. The reading-order walk now takes 0x02
   segments, stops a flow at a segment that ends in 0b, drops non-main
   one-segment 0x02 flows, and ranks building-block reference pages last.
-  This changes about 180 of 498 sample files (first pages back, generated
+  This changes 181 of 498 sample files (first pages back, generated
   TOCs instead of reference pages, set I's first section back); against
   the PDFs, more text is found and less unknown text added. Set D still
   matches its MIF.
