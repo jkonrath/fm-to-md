@@ -150,6 +150,15 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
 ## Change log
 
+- **2026-11-15 (FM7, set H):** Jon's large FM7 developer-docs set, checked
+  against its XHTML output. Three fixes: object type 0x01 (a chapter's
+  first text frame in some files) counts as main flow, so those chapters
+  keep their first page; a second FM7 font escape `1b 01 90 XX 1b` (font
+  XX, no offset) is decoded, which doubles bold/italic agreement with the
+  XHTML (20 to 42 of 326 runs); format records with more than 32 tab stops
+  are no longer skipped. First conditional-text sample: both variants are
+  still output; see FORMAT_NOTES "Next steps". Set D still matches its MIF.
+
 - **2026-11-15 (FM8):** First FM8 sample (set G, a 52-document book).
   FM8 uses the FM9 line layout (`40 00` prefix, FM9 object records) and its
   own font escape `1b 03 e0 XX 1b`; it was read as FM7 and gave almost no

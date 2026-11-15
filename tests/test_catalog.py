@@ -160,6 +160,11 @@ class Fm10ReaderTest(unittest.TestCase):
 
 
 class Fm7FontEscapeTest(unittest.TestCase):
+    def test_second_escape_form_names_the_font_directly(self):
+        raw = b"one \x1b\x01\x90\x34\x1btwo\x1b\x01\x90\x03\x1b three"
+        runs, _ = fmtext.decode_runs(raw, 3, "cp1252")
+        self.assertEqual(runs, [("one ", 3), ("two", 0x34), (" three", 3)])
+
     def test_escape_switches_font(self):
         raw = b"one \x1b\x00\x09\xd2\x1btwo\x1b\x00\x09\xd1\x1b three"
         runs, end = fmtext.decode_runs(raw, 13, "cp1252")
