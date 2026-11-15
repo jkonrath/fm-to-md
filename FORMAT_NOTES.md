@@ -18,6 +18,7 @@ only: never paste document text or other content from a sample here.
 | A | one document, no PDF | 12.0 |
 | B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
 | C | controlled reference: one small document made by Jon, with its PDF | 7.0H (saved by FM 7.0) |
+| E | 3 more books (two product guides and release notes) with their PDFs, the shared chapters, and the 9.0H templates | documents: mostly 10.0, the templates 9.0H, a few 7.0H |
 | D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
@@ -336,10 +337,7 @@ decoded, so a stale copy can't be refreshed from the source file yet.
   the same with or without it, so the presence flag is somewhere not yet
   found. The parser tries both readings and keeps the one that ends in a
   printable name.
-- Names repeat. Besides the catalog there is one record per distinct set of
-  paragraph properties in use. For example a reference-page table whose
-  cells each use a different font has one `Mapping Table Cell` record per
-  font, with that font index.
+- Names repeat: see "Catalog and overrides" below.
 - **FM 7 and 8: paragraph to format (solved, set D).** Implemented in
   `fm2md/catalog.py`; checked against the MIF of every set D file, with no
   mismatches.
@@ -361,12 +359,30 @@ decoded, so a stale copy can't be refreshed from the source file yet.
     slot follows `03`.
   - The format the slot names gives the exact tag and the paragraph's own
     font (used as the base when naming character runs).
-- **FM 9 and later: not solved.** The same tables exist (format IDs check
-  out on FM10, and FM12 has one extra byte before the measures), but line
-  paragraph IDs only match table positions for low IDs. The cross-reference
-  strings `<id>: <tag>: <text>` agree with the table reading only about half
-  the time on set B. The converter keeps the font guess for these files.
-- **Provisional tag guess (FM 9 and later):** the converter matches a
+- **FM 9, 10 and 12: paragraph to format (solved, sets A, B and E).** The
+  same scheme as FM7; only the record tails and the table entries differ.
+  - Paragraph IDs and slots are compact *indexes* (second byte 7-bit,
+    `fmtext.read_index`), not the 8-bit form used for object IDs.
+  - Paragraph table entries: the unique ID's high byte varies within one
+    table (0x08 and 0x19 both seen), types 0c, 1c and 1e occur as well as
+    04, and b1 can be the two-byte `80 xx`. A table may start with a type
+    other than 04, so the reader steps back from the first 04 entry it finds.
+  - FM9 format records use the 14-byte FM7 block; FM10 and 12 add a zero
+    byte. The reader takes whichever layout finds more records.
+  - Record tail: one byte and six length-prefixed strings (FM7: two bytes
+    and five), the optional `<x> <skip>` pair, then in FM10 and 12 seven
+    measures, a byte, a measure and a byte, ending exactly at the property
+    block. FM 12 has one more byte before the pair. FM9 follows the FM7
+    measure rule.
+  - Checked against the PDFs (bullets, numbered steps and headings), and
+    the FM10 and FM12 copies of the same chapter agree on every paragraph.
+    Across the samples 98% of FM 9 to 12 paragraphs get an exact tag; the
+    rest (mostly covers, and one chapter whose table stops early) keep the
+    font guess.
+  - The cross-reference strings `<id>: <tag>: <text>` are not a reliable
+    check: mini-TOC entries share their heading's text.
+- **Provisional tag guess (fallback):** for paragraphs without a table
+  entry or format ID, the converter matches a
   paragraph's main font (the font covering most of its text) against the
   formats' default fonts. Names starting `Mapping Table` (reference pages)
   and `Cell` or `Table` are set aside when another candidate exists; ties
@@ -382,9 +398,18 @@ decoded, so a stale copy can't be refreshed from the source file yet.
   override has none. A **font index** (line header field 0x02, and the
   inline escapes) is the record's position in the list plus 3. Checked on
   set C (emphasis 12, bold 14, body 13) and set D (emphasis 8).
+- **Font records (FM 9 and later, partly decoded):** the list follows the
+  paragraph formats. It holds the same two kinds as the paragraph formats:
+  first one record per font in use (named when made for a character
+  format, unnamed for a manual override), then the character catalog, in
+  which every record is named (`Code`, `Bold`, `Superscript`, ...). The
+  lead is `00 [00|01] <family: compact integer> <n> (81 00|00) 06 <weight>
+  <angle>` and the name follows one zero byte later than in FM7. Font
+  indexes used in runs and formats go past the end of the in-use part
+  (77 in nearly every file), so the index rule is not settled yet.
 - **Character formats:** FM 9 and later switch fonts with `1b 02 70 XX 1b`
-  (font index XX); the link from an index to a name is not decoded there,
-  so the converter names those runs `font-XX`. FM7 uses `1b 00 09 XX 1b`
+  (font index XX); until the index rule above is settled the converter
+  names those runs `font-XX`. FM7 uses `1b 00 09 XX 1b`
   (font index XX - 0xc4). For FM 7 and 8 the converter names a run after
   its font record: the character format name, or Bold, Italic or
   BoldItalic for an unnamed override (only what differs from the
@@ -397,6 +422,32 @@ decoded, so a stale copy can't be refreshed from the source file yet.
   reference-page HTML mapping tables and are left out. A paragraph outside
   them that resolves to a `Mapping Table` format is not trusted and keeps
   the font guess.
+
+## Catalog and overrides
+
+FrameMaker stores the catalog in the document; it does not rebuild it on
+open. Every format record, paragraph or character, is one of two kinds:
+
+- **Catalog records** carry no font index: the field is absent and the
+  tab count follows the common block directly. In a paragraph list they form one run, in the template's order,
+  and a chapter built from the shared template has the same 60 of them.
+  These are what the Paragraph Catalog shows.
+- **In-use records** carry a font index. FrameMaker writes one for each
+  distinct set of properties that paragraphs actually have. Paragraphs
+  point at these, never at the catalog (99.8% of the 91,000 paragraphs in
+  sets A to E; the rest are on covers).
+
+So an override is not stored on the paragraph. It is a second in-use
+record under the same tag name with different properties. Sample A's
+chapter has four `Body` records: the catalog one, an in-use one matching
+it, and two in-use ones with a different font family (one of them also with
+different spacing) that some paragraphs point at. A tag can also survive
+without a catalog record: `Mapping Table Cell` has 10 in-use records and no catalog entry.
+Most FM10 chapters have 6 to 15 tag names with more than one in-use
+record. Which bytes of a record are properties, and which are links, is
+not yet worked out, so the converter cannot yet say what an override
+changed; a one-change pair (one Body paragraph given a different space
+above) would show it.
 
 ## Book files
 
@@ -465,20 +516,20 @@ Checked against set C. The structures are the FM10 ones with these changes:
 
 | Version | Line prefix | Text | Notes |
 | --- | --- | --- | --- |
-| 12.0 | `40 01` | UTF-8 | sample A |
-| 10.0 | `40 01` | UTF-8 | set B; reading order tested |
-| 9.0H | `40 00` | UTF-8 | set B; books and text parse (templates only) |
+| 12.0 | `40 01` | UTF-8 | sample A; exact paragraph tags |
+| 10.0 | `40 01` | UTF-8 | sets B and E; reading order tested; exact paragraph tags |
+| 9.0H | `40 00` | UTF-8 | sets B and E (templates); exact paragraph tags |
 | 7.0H | `00 00` | FrameRoman | sets B, C and D; exact paragraph tags and character formats (sets C and D) |
 | 6, 8, 11 | not seen | | |
 
 ## Next steps
 
-1. **Paragraph-to-format link for FM 9 and later.** The FM7 tables exist
-   there too; the remaining gap is how line paragraph IDs map to table
-   positions. A one-change pair saved by FM 10 or 12 (one paragraph's tag
-   changed) would settle it.
-2. Font index to character format name for FM 9 and later (the FM7 font
-   record list is not found in the same form).
+1. **Font index to font record for FM 9 and later**, so character runs
+   get names. The list is found (see "Font records"); the indexes in use
+   go past it. A one-change pair saved by FM 10 (one word given a named
+   character format, another made bold by hand) would settle it.
+2. **What an override changed.** Diff an in-use record against the
+   catalog record of the same name; needs the property layout of a record.
 3. **Anchor number to object.** Set D shows the table ID in a table anchor;
    frames, markers and variables still need checking. Solving it places
    the remaining tables and the images.

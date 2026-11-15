@@ -44,9 +44,9 @@ _INT = rb"(?:[\x80-\xbf].|[\x00-\x7f])"
 _CELL_END_RE = re.compile(rb"\x05[\x10\x14](" + _INT + rb")" + _INT + rb"\x00(" + _INT + rb")(.)$", re.S)
 
 # Paragraph and character format records start with this block.
-_FORMAT_RE = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x01]\x00\x00[\x00-\x0f]\x00\x00\x00\x00", re.S)
+_FORMAT_RE = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x01]\x00\x00.\x00\x00\x00\x00", re.S)
 # FM7 has one zero byte fewer at the end of the block.
-_FORMAT_RE7 = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x01]\x00\x00[\x00-\x0f]\x00\x00\x00", re.S)
+_FORMAT_RE7 = re.compile(rb"\x06[\x05\x06\x09][\x00-\x0f]\x00\x00\x00\x00[\x00\x01]\x00\x00.\x00\x00\x00", re.S)
 
 # Names FrameMaker uses on its own reference pages and for table cells.
 REFERENCE_PREFIXES = ("Mapping Table",)
@@ -838,6 +838,7 @@ class Format:
     offset: int
     name: str
     font: int | None
+    end: int = 0  # offset just past the name
 
 
 def paragraph_formats(data: bytes) -> list[Format]:
@@ -847,20 +848,29 @@ def paragraph_formats(data: bytes) -> list[Format]:
     font index, a tab-stop count, the tab stops (measure, type, leader flag,
     leader char, length-prefixed string), and the length-prefixed name. When
     the font is absent the first byte is the tab count; both readings are
-    tried and the one that ends in a printable name wins.
+    tried and, of those that end in a printable name, the shorter wins.
     """
+    # FM 7 and 9 use the 14-byte block, FM 10 and later the 15-byte one; read with
+    # both and keep the one that finds more records.
+    return max((_scan_formats(data, r) for r in (_FORMAT_RE7, _FORMAT_RE)), key=len)
+
+
+def _scan_formats(data: bytes, fmt_re: re.Pattern[bytes]) -> list[Format]:
     out: list[Format] = []
-    fmt_re = _FORMAT_RE7 if major_version(data) < 8 else _FORMAT_RE
-    for m in fmt_re.finditer(data):
-        for has_font in (True, False):
-            fmt = _parse_format(data, m.end(), has_font)
-            if fmt:
-                out.append(Format(m.start(), fmt[1], fmt[0]))
-                break
+    pos = 0
+    while (m := fmt_re.search(data, pos)) is not None:
+        pos = m.start() + 1  # a block that isn't a record must not hide one that overlaps it
+        readings = [r for r in (_parse_format(data, m.end(), True), _parse_format(data, m.end(), False)) if r]
+        if readings:
+            # The reading that reaches a name soonest: a misread font byte can send the
+            # tab-stop loop far ahead, into a later record's name.
+            fmt = min(readings, key=lambda r: r[2])
+            out.append(Format(m.start(), fmt[1], fmt[0], fmt[2]))
+            pos = fmt[2]
     return out
 
 
-def _parse_format(data: bytes, i: int, has_font: bool) -> tuple[int | None, str] | None:
+def _parse_format(data: bytes, i: int, has_font: bool) -> tuple[int | None, str, int] | None:
     font = None
     if has_font:
         r = read_int(data, i)
@@ -885,7 +895,7 @@ def _parse_format(data: bytes, i: int, has_font: bool) -> tuple[int | None, str]
     name = data[i + 1 : i + 1 + n]
     if n < 1 or len(name) < n or not all(0x20 <= c < 0x7F for c in name) or not chr(name[0]).isalnum():
         return None
-    return font, name.decode("ascii")
+    return font, name.decode("ascii"), i + 1 + n
 
 
 @dataclass
