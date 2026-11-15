@@ -125,9 +125,17 @@ def _from_xmp(data: bytes) -> dict[str, str]:
     out["subject"] = value("dc", "description")
     out["keywords"] = value("pdf", "Keywords") or value("dc", "subject").replace("; ", ", ")
     out["copyright"] = value("dc", "rights")
-    out["created"] = value("xmp", "CreateDate")
-    out["modified"] = value("xmp", "ModifyDate")
+    out["created"] = _fix_year(value("xmp", "CreateDate"))
+    out["modified"] = _fix_year(value("xmp", "ModifyDate"))
     return {k: v for k, v in out.items() if v}
+
+
+def _fix_year(date: str) -> str:
+    """FrameMaker 2017 (14.0) writes the year as years since 1900: 0117-03-18 is 2017-03-18."""
+    m = re.match(r"(\d{4})(-.*)", date, re.S)
+    if m and int(m.group(1)) < 1000:
+        return f"{int(m.group(1)) + 1900:04d}{m.group(2)}"
+    return date
 
 
 def _custom_name(key: str) -> str:

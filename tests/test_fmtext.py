@@ -64,6 +64,20 @@ class LineTests(unittest.TestCase):
         data = document(segment7(1, line(b"Title\n", para=1, font=3, prefix=PREFIX7), foot, runin), header=HEADER7)
         self.assertEqual([ln.raw for ln, _ in fmtext.iter_lines(data)], [b"Title\n", b"Has a note.\n", b"After the head.\n"])
 
+    def test_fm14_mixes_in_lines_with_the_9_0_prefix(self):
+        # FM 14 writes most lines 40 01 02 ..., but some (a chapter's first page) 40 00 00 ...
+        header = b"<MakerFile 14.0>\r\n\x1a\x00" + b"\x00" * 40
+        old = line(b"First page.\n", para=1, font=2, prefix=b"\x40\x00")
+        data = document(segment(1, old, line(b"Second.\n", para=2, font=2), line(b"Third.\n", para=2, font=2)), header=header)
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["First page.", "Second.", "Third."])
+
+    def test_other_prefix_needs_a_line_header(self):
+        # 40 00 02 40 01 inside binary data is not a line; nor does it hide the real line it overlaps.
+        real = line(b"Kept.\n", para=1, font=2)
+        fake = b"\x10\xff\xff\x40\x00\x02"
+        data = document(segment(1, line(b"Start.\n", para=1, font=2), fake + real[len(b"\x13\x01\x02\x05"):]))
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["Start.", "Kept."])
+
     def test_prefix_follows_the_file_not_the_signature(self):
         # Signature says 10.0, lines use the 9.0 prefix (seen in files saved by mixed versions).
         data = document(segment(1, line(b"old prefix\n", para=1, font=2, prefix=b"\x40\x00")))

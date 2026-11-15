@@ -14,6 +14,9 @@ definitions from other files; only variables (`v`, also `--variables`)
 change the output so far. `--images` saves embedded images.
 Each Markdown file starts with YAML front matter from File Info and the
 document dates (`fm2md/metadata.py`; `--no-metadata` turns it off).
+FM 14 (FrameMaker 2017) text and tables are read; its paragraph tags are
+guessed. Reference-page flows (index and TOC set-up) can appear after the
+main text.
 Paragraph tags are **exact** for FM 7 and 9 to 12 (`fm2md/catalog.py`;
 FM7 checked against MIF on Jon's controlled FM 7.2 set, FM 9 to 12 against
 the PDFs; about 98% of FM 9 to 12 paragraphs, the rest keep a font guess).
@@ -168,6 +171,19 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-15 (FrameMaker 14, set N):** Jon's first FM 14 files (three
+  chapters with PDFs). Each chapter's first page was missing: FM 14 writes
+  those lines with the 9.0 prefix `40 00` in a `40 01` file. The reader
+  now accepts that form when the file's prefix is `40 01`, checked
+  strictly and without consuming bytes. That also brings back text in 21
+  older samples (cover pages, variable tables, a roadmap that had come out
+  as master-page text) and loses none. The XMP dates in FM 2017 have
+  years since 1900 (0117); the year is corrected. With that, every body
+  line of the three PDFs is in the Markdown; table captions lose their
+  autonumber ("Table 1:"). Still open: FM 14 paragraph tags (guessed; the
+  format numbering is partly worked out in FORMAT_NOTES.md) and
+  reference-page flows printed after the text (also in 25 older samples).
 
 - **2026-11-15 (document properties as YAML front matter):** Jon asked for
   the document's metadata. Every FM 7 to 12 file holds an XMP packet (the
