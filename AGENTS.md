@@ -9,8 +9,9 @@ Proof of concept, in Phase 2 (text extraction). `convert` writes Markdown
 for FM 7 to 12 documents and books: main-flow text in reading order (about
 99% of paragraphs in order on the FM10 samples), with character-format runs,
 and tables as pipe tables (most at their place in the text, the rest at the
-end of the file). `--variables` overrides stale variable text from shared
-variable files; `--images` saves embedded images.
+end of the file). `--importFormats` (DZBatcher's key letters) imports
+definitions from other files; only variables (`v`, also `--variables`)
+change the output so far. `--images` saves embedded images.
 Paragraph tags are **exact** for FM 7 and 9 to 12 (`fm2md/catalog.py`;
 FM7 checked against MIF on Jon's controlled FM 7.2 set, FM 9 to 12 against
 the PDFs; about 98% of FM 9 to 12 paragraphs, the rest keep a font guess).
@@ -84,6 +85,17 @@ supplying the tag → Markdown mapping. Details and rationale:
   unconverted objects. Tags stay raw so `fm2md tags` can list them.
 - **Entry points:** `python3 -m fm2md` / the `fm2md` console script, with
   `convert`, `tags` and `info` subcommands (`fm2md/cli.py`).
+- **Imports:** `fm2md/imports.py` parses `convert --importFormats
+  [LETTERS=]FILE` (DZBatcher's `ImportFormats` letters `BcfklmOprtvx`, none
+  meaning all) and `--variables FILE` (= `v=FILE`), kept in command-line
+  order, and returns what the reader uses (variables so far). Each letter is
+  `applied` (`v`), `not yet` (`c`, `x`: warn when named) or `no effect`
+  (presentation; and `p`/`f`/`t`, which force a template's format
+  properties onto the document, as for a book, but plain Markdown has
+  nowhere to put them: Jon plans a later stylesheet output, such as
+  `.css`, for that). When
+  the decoder learns cross-reference formats or condition settings, move
+  `c` or `x` to applied in `FLAGS` and return the data from `run`.
 - **Books:** `fm2md/book.py` reads the component list in book order.
   `convert` skips generated components (TOC, index, lists), converts the
   rest one `.md` per `.fm` (deduplicating file names), keeps going when one
@@ -151,6 +163,15 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-15 (--importFormats):** Jon asked for an option like DZBatcher's
+  `ImportFormats`. `convert --importFormats [LETTERS=]FILE` accepts all
+  twelve key letters, no letters meaning all; `--variables FILE` is now an
+  alias for `v=FILE`. Only `v` changes the output: `c` and `x` need
+  decoding that isn't done yet and warn when named; `p`, `f` and `t`
+  (template formats) wait for a future stylesheet output; the rest are
+  presentation and are accepted and ignored. New `fm2md/imports.py` and `tests/test_imports.py`; README has
+  the letter table.
 
 - **2026-11-15 (FM4, set K):** Jon chose to have FM4 text extraction built.
   `fm2md/fm4.py` reads FM4's line records (16.16 fixed-point positions and

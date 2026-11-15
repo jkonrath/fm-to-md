@@ -44,6 +44,9 @@ How a file moves through `fm2md`, and why it is split this way.
   records, else `font-XX`; records guesses in `Document.tag_notes`, leaves
   out reference-page mapping tables, builds `Table` blocks,
   and reads shared variable files (`read_variables`). Rejects MIF, books and versions before 7.
+- `fm2md/imports.py`: `--importFormats` / `--variables`. Parses the key
+  letters (`parse_spec`), and `run` reads the files in order and returns
+  what the reader uses (variables so far), logging the letters it skips.
 - `fm2md/model.py`: the IR. `Document` → `blocks` (each a `Paragraph` with a
   paragraph tag and `Run`s with optional character tags, a `Table` of
   `TableCell`s, or a `Placeholder` for notes and out-of-scope objects). Tag names are
