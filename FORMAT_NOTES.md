@@ -593,7 +593,7 @@ same (`<MakerFile 4.0K>`), but the binary layout is a different family:
   order, so paragraphs would be rebuilt from line records as in later
   versions.
 - A 15-line probe that reads only that line pattern finds text of which
-  about 93% is in the PDFs, and covers 52 to 89% of the PDF's lines per
+  about 96% is in the PDFs, and covers 52 to 89% of the PDF's lines per
   file (multi-column pages and missed variants account for the rest).
 
 So text extraction looks feasible as a separate reader (`fm2md/fm4.py`),
