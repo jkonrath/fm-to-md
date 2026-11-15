@@ -28,6 +28,7 @@ only: never paste document text or other content from a sample here.
 | L | 11 controlled FM 7.2 test files (k01 to k11: conditional text, character formats, frame and image, footnotes, tables, cross-references, markers, lists, special characters, paragraph overrides, a long flow), made in FM 7.2 from MIFs written for the project, each with the input MIF and a PDF | 7.0H (saved by FM 7.2) |
 | M | one short document with the MIF and an RTF export (Mif2Go) saved from it; uses conditional text (one condition shown, one hidden) | 8.0H (MIF from FM 8.0p277) |
 | N | three chapters of a medical-topic manual (FrameMaker 2017), each with its PDF | 14.0 |
+| O | FrameMaker course exercises: a book of 20 exercise files with its PDF, and a German book (environment topics, 9 documents, one PDF, a text export), a Word import with its PDF and an HTML export | 7.0H |
 | D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
@@ -165,6 +166,10 @@ Text is stored **one laid-out line at a time**. Each line record is:
   files, each by adding text (some table rows gain their cells), and set
   D still matches its MIF.
 - `flags-hi` is usually `02`; `00`, `20`, `22`, `40` and `42` also occur.
+  FM7 also sets bit `0x04` (`06`, `46` seen, set O): such lines were
+  dropped, and with them the lines after them, until a clean line header
+  came. FM 8 binary data matches `04`/`06` forms too (set G: garbage cells),
+  so they are accepted for FM7 (prefix `00 00`) only.
   FM7 also has `10` (and so `12`) on lines that hold a footnote reference
   (set L, k04).
 - `flags` bit 0x20 = first line of a paragraph; bit 0x40 = last line (the
@@ -384,8 +389,11 @@ Two structures hold File > File Info and the document dates.
   the count is 0. It agreed with the XMP packet on all 13 samples. The
   same shape occurs elsewhere (a TOC file has element names in it 666
   bytes in), so only a record in the first 600 bytes counts.
-- FrameMaker 2017 (14.0, set N) writes the year as years since 1900
-  (`0117-03-18T13:36:53-04:00`); a year below 1000 gets 1900 added.
+- FM 10 and later write the XMP year as years since 1900
+  (`0117-03-18T13:36:53-04:00` in set N, `0099` and `0114` in set B): all
+  134 FM 10 and 12 samples and all 3 FM 14 ones do, no FM 7 to 9 sample
+  does. A year below 1000 gets 1900 added. (PR 18 wrote these years as
+  stored; the fix came with set N.)
 - The dates change on every save, so a .fm file and a MIF saved from it
   at another time differ there (set L, set M).
 

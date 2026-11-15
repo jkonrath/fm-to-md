@@ -29,6 +29,7 @@ _P2_EXTRA = 0x10
 _P2_EXTRA8 = 0x80  # seen in FM8 files (structured ones most), mostly on lines over 127 bytes
 _ALT_CONTROL_RE = re.compile(rb"[\x00-\x05\x07]")  # text bytes no real line holds (06 is a soft hyphen)
 _FLAGS_HI = b"\x00\x02\x10\x12\x20\x22\x40\x42"
+_FLAGS_HI7 = bytes(sorted({b | x for b in _FLAGS_HI for x in (0, 0x04)}))  # FM7 also sets bit 0x04
 
 PARA_START = 0x20
 PARA_END = 0x40
@@ -282,7 +283,7 @@ def iter_lines(data: bytes):
         p2s += [x & ~0x01 for x in p2s]
     pat = re.compile(
         re.escape(bytes([p1])) + b"[" + re.escape(bytes(p2s)) + b"]"
-        b"([" + re.escape(_FLAGS_HI) + b"])(.)(.)",
+        b"([" + re.escape(_FLAGS_HI7 if p1 == 0 else _FLAGS_HI) + b"])(.)(.)",
         re.S,
     )
     # FM7/8 records start 00 00, which also matches runs of zero padding. There a
