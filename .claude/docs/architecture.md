@@ -17,7 +17,8 @@ How a file moves through `fm2md`, and why it is split this way.
   here so version-specific decoding can branch on `Signature.major_version`.
 - `fm2md/fmtext.py`: binary text decoding (FORMAT_NOTES.md explains each
   rule). `iter_lines` finds line records and decodes their delta-coded
-  headers; `segments` groups lines and marks table cells; `flow_chains`
+  headers; `segments` groups lines and marks table cells and the HIDDEN
+  flow (`hidden_frames`, hidden conditional text); `flow_chains`
   walks body segments in reading order (sequence numbers wrap, so they
   can't be sorted); `table_rows` reads table row records; `flow_items`
   yields paragraphs and tables in order, with variable replacement;
@@ -37,7 +38,8 @@ How a file moves through `fm2md`, and why it is split this way.
   `character_tag` name character runs (format name, or Bold, Italic,
   BoldItalic for overrides). The format record tail differs by version
   (`_record_skip` takes the major version); `font_records` returns empty
-  for FM 8 and later, `paragraph_tags` for FM 8.
+  for FM 8 and later. `paragraph_tags` checks FM 8 results against the
+  text's fonts and returns empty when they disagree.
 - `fm2md/reader.py`: binary `.fm` → `Document`, on top of `fmtext` and
   `catalog`. Names paragraphs with the exact tag when `catalog` has one,
   else the guessed tag (or `font-XX`), and character runs from the font

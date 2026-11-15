@@ -8,7 +8,8 @@ It uses only the Python standard library.
 FrameMaker 7 to 12 documents and books in reading order, with character
 formatting and tables. Paragraph tags are read exactly for FrameMaker 7
 and 9 to 12 (a few paragraphs, mostly on covers, fall back to a guess from
-their font); FrameMaker 8 tags are still guessed. Character formats (named
+their font); FrameMaker 8 tags are exact in smaller files and guessed in
+files where they can't be checked. Hidden conditional text is left out. Character formats (named
 ones, plus Bold, Italic and BoldItalic for manual overrides) are read
 exactly for 7; for 8 to 12 they are named `font-XX`. Some tables can't be placed yet and
 are written at the end of the file after a comment. FrameMaker 4 files

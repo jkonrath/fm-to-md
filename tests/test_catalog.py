@@ -159,6 +159,32 @@ class Fm10ReaderTest(unittest.TestCase):
         self.assertEqual([b.tag for b in decode(data).blocks], ["Heading", "Body"])
 
 
+class Fm8GateTest(unittest.TestCase):
+    """FM 8 tags are used only when the formats' fonts match the text's fonts."""
+
+    HEADER8 = b"<MakerFile 8.0H>\r\n\x1a\x00" + b"\x00" * 40
+
+    def data(self, heading_font: int, body_font: int) -> bytes:
+        p8 = b"\x40\x00"
+        lines = segment(
+            1,
+            line(b"Overview\n", para=1, font=heading_font, prefix=p8),
+            line(b"Some text\n", para=2, font=body_font, prefix=p8),
+            line(b"More text\n", para=3, font=body_font, prefix=p8),
+        )
+        formats = pgf_record("Heading", 4) + pgf_record("Body", 3)
+        table = entry(0x0A0001, 1) + entry(0x0A0002, 2) + entry(0x0A0003, 2)
+        return self.HEADER8 + b"\x00" * 64 + lines + formats + b"\xff" * 8 + table + b"\xff" * 8
+
+    def test_tags_used_when_fonts_agree(self):
+        tags = catalog.paragraph_tags(self.data(4, 3))
+        self.assertEqual({k: f.name for k, f in tags.items()}, {1: "Heading", 2: "Body", 3: "Body"})
+
+    def test_no_tags_when_fonts_disagree(self):
+        # Slots that point at the wrong formats: the fonts give it away.
+        self.assertEqual(catalog.paragraph_tags(self.data(7, 8)), {})
+
+
 class Fm7FontEscapeTest(unittest.TestCase):
     def test_second_escape_form_names_the_font_directly(self):
         raw = b"one \x1b\x01\x90\x34\x1btwo\x1b\x01\x90\x03\x1b three"

@@ -330,10 +330,11 @@ class Segment:
     col: int | None = None  # column index, for a table cell
     listed: list[int] = field(default_factory=list)  # IDs from the header's first link and lists (anchored table rows)
     lines: list[Line] = field(default_factory=list)
+    hidden: bool = False  # in the HIDDEN flow: conditional text that is hidden
 
     @property
     def is_main_flow(self) -> bool:
-        return self.seq is not None and self.table is None and (self.obj_type in (OBJ_BODY, OBJ_TEXT7, OBJ_TEXT7_FIRST, OBJ_FIRST) or self.seq > 1)
+        return self.seq is not None and self.table is None and not self.hidden and (self.obj_type in (OBJ_BODY, OBJ_TEXT7, OBJ_TEXT7_FIRST, OBJ_FIRST) or self.seq > 1)
 
 
 def segments(data: bytes) -> list[Segment]:
@@ -374,7 +375,24 @@ def segments(data: bytes) -> list[Segment]:
     if len(fm7_typed) > sum(s.obj_type == OBJ_BODY for s in segs):
         for s in fm7_typed:
             s.obj_type = OBJ_TEXT7
+    hidden = hidden_frames(data)
+    for s in segs:
+        s.hidden = s.frame in hidden
     return segs
+
+
+# A text-flow list entry: 02 06 <first frame> <last frame> 00 <flags> 00 <tag>.
+# FrameMaker keeps hidden conditional text in a flow tagged HIDDEN, on a page of its own.
+_HIDDEN_FLOW_RE = re.compile(rb"\x02\x06([\x00-\x7f]|[\x80-\xbf].)([\x00-\x7f]|[\x80-\xbf].)\x00.\x00\x06HIDDEN", re.S)
+
+
+def hidden_frames(data: bytes) -> set[int]:
+    """Text frames of the HIDDEN flow, which holds conditional text whose condition is hidden."""
+    out: set[int] = set()
+    for m in _HIDDEN_FLOW_RE.finditer(data):
+        for g in (1, 2):
+            out.add(read_int(m.group(g), 0)[0])
+    return out
 
 
 SEQ_WRAP = 127  # sequence numbers run 1..127 and then start again at 1

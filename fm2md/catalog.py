@@ -1,4 +1,4 @@
-"""Exact paragraph tags (FM 7, 9 to 12) and character formats (FM 7).
+"""Exact paragraph tags (FM 7 to 12; FM 8 when checked) and character formats (FM 7).
 
 Standard library only; see FORMAT_NOTES.md ("Paragraph table", "Format IDs",
 "Font records", "Catalog and overrides"). The FM 7 rules were learned from a
@@ -226,17 +226,37 @@ def paragraph_table(data: bytes) -> dict[int, int]:
     return best
 
 
-def paragraph_tags(data: bytes) -> dict[int, Format]:
-    """Paragraph ID to its paragraph format (FM 7, 9 to 12). Empty if either list isn't found.
+FM8_MIN_AGREEMENT = 0.6  # share of non-empty paragraphs whose format's font is the text's main font
 
-    Empty for FM 8: its table and format records are found, but the slots
-    don't line up with the format numbering yet, and a wrong exact tag is
-    worse than a guess.
+
+def paragraph_tags(data: bytes) -> dict[int, Format]:
+    """Paragraph ID to its paragraph format (FM 7 to 12). Empty if either list isn't found.
+
+    FM 8 is checked first: in one sample book (over 128 formats) the slots
+    don't line up with the format numbering, while a smaller FM 8 file matches
+    its MIF exactly. A wrong exact tag is worse than a guess, so FM 8 tags are
+    used only when the formats' fonts agree with the text's fonts. Across 41
+    FM 8 samples the misaligned files agree on 15% of paragraphs or fewer and
+    the rest on 89% or more (font overrides account for the gap).
     """
-    if major_version(data) == 8:
-        return {}
     ids = format_ids(data)
-    return {pid: ids[slot] for pid, slot in paragraph_table(data).items() if slot in ids}
+    tags = {pid: ids[slot] for pid, slot in paragraph_table(data).items() if slot in ids}
+    if major_version(data) == 8 and not _fonts_agree(data, tags):
+        return {}
+    return tags
+
+
+def _fonts_agree(data: bytes, tags: dict[int, Format]) -> bool:
+    from fm2md.fmtext import paragraphs  # here, not at the top: fmtext is large and this is FM 8 only
+
+    agree = total = 0
+    for p in paragraphs(data):
+        fmt = tags.get(p.para_id) if p.para_id is not None else None
+        if fmt is None or fmt.font is None or not p.text.strip():
+            continue  # an empty paragraph has no text font to compare
+        total += 1
+        agree += fmt.font == p.main_font()
+    return total > 0 and agree >= FM8_MIN_AGREEMENT * total
 
 
 # ----- font records ---------------------------------------------------------------

@@ -25,6 +25,7 @@ only: never paste document text or other content from a sample here.
 | E | 3 more books (two product guides and release notes) with their PDFs, the shared chapters, and the 9.0H templates | documents: mostly 10.0, the templates 9.0H, a few 7.0H |
 | F | one fiction anthology (a book of 56 documents: stories, story covers, front and back matter) with its PDF | 7.0H |
 | H | about 30 books of developer guides and API references, with XHTML output (an older text version) for some books; no PDF or MIF; several use conditional text | 7.0H |
+| M | one short document with the MIF and an RTF export (Mif2Go) saved from it; uses conditional text (one condition shown, one hidden) | 8.0H (MIF from FM 8.0p277) |
 | D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
@@ -421,6 +422,15 @@ decoded, so a stale copy can't be refreshed from the source file yet.
     Across the samples 98% of FM 9 to 12 paragraphs get an exact tag; the
     rest (mostly covers, and one chapter whose table stops early) keep the
     font guess.
+  - FM 8 uses the FM7 tail rule. Set M's tags match its MIF (17 of 17
+    paragraphs with text in both). In set G (over 128 formats, two-byte
+    slots) the slots don't line up with the numbering, so FM 8 tags are
+    used only when the formats' default fonts match the fonts the text
+    is set in, for at least 60% of non-empty paragraphs
+    (`catalog.FM8_MIN_AGREEMENT`). Across the 41 FM 8 samples with a table,
+    the misaligned files agree on 15% or fewer and the others on 89% or
+    more; set M, set I and a few small files pass, set G keeps the font
+    guess.
   - The cross-reference strings `<id>: <tag>: <text>` are not a reliable
     check: mini-TOC entries share their heading's text.
 - **Provisional tag guess (fallback):** for paragraphs without a table
@@ -567,7 +577,8 @@ Checked against set C. The structures are the FM10 ones with these changes:
 - **Object type 0x01** holds a chapter's first text frame in some set H
   files (frame 601, segment 1, in documents with conditional text); it is
   main flow like 0x03. Before this was known those chapters lost their
-  first page.
+  first page. In 4 of about 2,950 such segments it is the HIDDEN flow
+  instead (see Conditional text), which is now dropped.
 - **A second inline font escape, `1b 01 90 XX 1b`**, appears in set H
   files. Here XX is the font index itself, with no 0xc4 offset; the line
   headers that start in the same font carry the same index. Other escape
@@ -576,10 +587,35 @@ Checked against set C. The structures are the FM10 ones with these changes:
 - **Conditional text (set H).** The condition names are in the file
   (four in one book). Conditional runs use font indexes
   of their own, and font records there carry what looks like a condition
-  byte (`06 w a 00 00 00 00 01 00 <03|05> ...`, hypothesis). Show/hide
-  state is not decoded, so both variants of a conditional pair are output
-  side by side, run together.
+  byte (`06 w a 00 00 00 00 01 00 <03|05> ...`, hypothesis). Shown text
+  in several conditions is output as it stands; hidden text is dropped
+  (see "Conditional text").
 - Text is FrameRoman (decoded as mac_roman): curly quotes decode correctly.
+
+## Conditional text
+
+Learned from set M, where the MIF shows the layout:
+
+- FrameMaker moves **hidden** conditional text out of the flow into a text
+  flow tagged `HIDDEN`, on a page of type HiddenPage (also named
+  `HIDDEN`). Where the text was, a marker of type 10 ("Conditional
+  Text") is left with the text `+<n>`, `-<n>` or `=<n>` (shown location,
+  start and end of the hidden text). Shown conditional text stays in
+  place.
+- The binary keeps a **text-flow list**, one entry per flow:
+  `02 06 <first frame> <last frame> 00 <flags> 00 <tag>`, with frame IDs
+  as compact integers (the same numbers as segment headers) and the tag
+  length-prefixed. The HIDDEN entry has flags `0x40` or `0x50`; the
+  others seen have `0x10` or `0x11`. `fmtext.hidden_frames` reads the
+  HIDDEN entry and segments in those frames are not main flow.
+- 118 of 499 samples (FM 7 to 10) have a HIDDEN flow. Dropping it changes
+  28 outputs: one or two lines in most, a block at the start of one set H
+  chapter (the hidden text had been taken as the chapter's first page) and
+  most of one license appendix, whose hidden text the other saved copy of
+  that appendix has shown. The text is dropped because that is the saved
+  view; an option to keep it could come later.
+- The condition catalog (names, shown or hidden, style) and which
+  condition each shown run carries are not decoded.
 
 ## FM4 (4.0K)
 
@@ -624,7 +660,7 @@ same (`<MakerFile 4.0K>`), but the binary layout is a different family:
 | 10.0 | `40 01` | UTF-8 | sets B and E; reading order tested; exact paragraph tags |
 | 9.0H | `40 00` | UTF-8 | sets B, E (templates) and J; exact paragraph tags |
 | 7.0H | `00 00` | FrameRoman | sets B, C, D, F and H; exact paragraph tags and character formats (sets C and D) |
-| 8.0H | `40 00` | UTF-8 | sets G and I; text and tables; tags guessed (see Next steps); font escape `1b 03 e0 XX 1b` |
+| 8.0H | `40 00` | UTF-8 | sets G, I and M; text and tables; exact paragraph tags when checked (set M against its MIF), else guessed; font escape `1b 03 e0 XX 1b` |
 | 4.0K | none (fixed-width LE records) | FrameRoman | set K; text only, separate reader (see FM4) |
 | 6, 11 | not seen | | |
 
@@ -646,12 +682,12 @@ same (`<MakerFile 4.0K>`), but the binary layout is a different family:
    The PDF is tagged, and its role map names the paragraph tags in use,
    but the page content is marked as spans, so it can't check tags
    paragraph by paragraph.
-2. **FM8 paragraph tags (set G).** The paragraph table (slots are
-   two-byte indexes there, as the files have over 128 formats) and the
-   format records are found; the catalog comes first and the in-use
-   records after it. But the slots don't line up with the format numbering
-   (their fonts disagree with the lines' fonts), so FM8 keeps the font
-   guess. A one-change pair saved by FM8 would settle it.
+2. **FM8 paragraph tags in set G.** Set M settled FM8 tags for small
+   files (exact, checked against its MIF). Set G's files have over 128
+   formats and two-byte slots, and its slots don't line up with the format
+   numbering, so the font check keeps the guess there. No constant offset
+   fixes it (the best lines up 38 of 229). An FM8 file with more than 128
+   formats and its MIF would settle it.
 3. **FM7 font list in set F.** Italic runs that the PDF shows in an
    italic face use font indexes past the end of the list the reader finds
    (for example 26, 31, 35), so they come out plain. The list there has
@@ -666,9 +702,9 @@ same (`<MakerFile 4.0K>`), but the binary layout is a different family:
 6. **Anchor number to object.** Set D shows the table ID in a table anchor;
    frames, markers and variables still need checking. Solving it places
    the remaining tables and the images.
-7. Conditional text (set H): find which condition each run belongs to
-   and which conditions are shown, so hidden variants can be dropped.
-   Also in set H: the tail skip rule in format numbering ("fits") misreads
+7. Conditional text: hidden text is now dropped (see "Conditional
+   text"). Still open: the condition catalog and which condition a shown
+   run carries, which a "show all" option would need. Also in set H: the tail skip rule in format numbering ("fits") misreads
    some skips as 18, so some tags shift (for example a Head1 read as
    Body); trying "lands" first for FM7 fixed some files and broke more
    (XHTML tag agreement fell from 425 to 373 paragraphs), so it stays.
