@@ -90,7 +90,10 @@ supplying the tag → Markdown mapping. Details and rationale:
   meaning all) and `--variables FILE` (= `v=FILE`), kept in command-line
   order, and returns what the reader uses (variables so far). Each letter is
   `applied` (`v`), `not yet` (`c`, `x`: warn when named) or `no effect`
-  (presentation, and `p`/`f`/`t`, since the mapping uses tag names). When
+  (presentation; and `p`/`f`/`t`, which force a template's format
+  properties onto the document, as for a book, but plain Markdown has
+  nowhere to put them: Jon plans a later stylesheet output, such as
+  `.css`, for that). When
   the decoder learns cross-reference formats or condition settings, move
   `c` or `x` to applied in `FLAGS` and return the data from `run`.
 - **Books:** `fm2md/book.py` reads the component list in book order.
@@ -165,9 +168,9 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   `ImportFormats`. `convert --importFormats [LETTERS=]FILE` accepts all
   twelve key letters, no letters meaning all; `--variables FILE` is now an
   alias for `v=FILE`. Only `v` changes the output: `c` and `x` need
-  decoding that isn't done yet and warn when named, and the rest are
-  presentation or don't change tag names, so they are accepted and
-  ignored. New `fm2md/imports.py` and `tests/test_imports.py`; README has
+  decoding that isn't done yet and warn when named; `p`, `f` and `t`
+  (template formats) wait for a future stylesheet output; the rest are
+  presentation and are accepted and ignored. New `fm2md/imports.py` and `tests/test_imports.py`; README has
   the letter table.
 
 - **2026-11-15 (FM4, set K):** Jon chose to have FM4 text extraction built.

@@ -10,11 +10,14 @@ have nothing to do here. Each letter is in one of three groups:
 - **not yet**: would change the output, but the decoder can't apply it yet
   (``c``, cross-reference formats; ``x``, conditional text settings).
   Skipped with a warning when asked for by letter.
-- **no effect**: accepted and ignored by design. Presentation (page layouts,
+- **no effect**: accepted and ignored. Presentation (page layouts,
   reference pages, colours, math, page breaks, overrides) is dropped from
-  the output anyway, and importing paragraph, character or table formats
-  changes their properties but not their names, and the Markdown mapping
-  works from names.
+  the output by design. Paragraph, character and table formats (``p``,
+  ``f``, ``t``) are a template's look forced onto every document, as in a
+  book: a template's Head1 in bold Calibri replaces the document's italic
+  Helvetica Head1. Tag names stay the same, and plain Markdown has nowhere
+  to put font or spacing, so nothing changes yet. Jon plans a later output
+  for this, such as a generated .css.
 """
 
 from __future__ import annotations
@@ -33,14 +36,14 @@ APPLIED, NOT_YET, NO_EFFECT = "applied", "not yet", "no effect"
 FLAGS: dict[str, tuple[str, str, str]] = {
     "B": ("manual page breaks", NO_EFFECT, "Markdown has no pages"),
     "c": ("cross-reference formats", NOT_YET, "cross-references keep the text stored in the document"),
-    "f": ("character formats", NO_EFFECT, "the Markdown mapping uses tag names, which importing doesn't change"),
+    "f": ("character formats", NO_EFFECT, "the template's format properties replace the document's; Markdown has no styling to put them in yet (a stylesheet output is planned)"),
     "k": ("color definitions", NO_EFFECT, "presentation, dropped from the output"),
     "l": ("page and column layouts", NO_EFFECT, "presentation, dropped from the output"),
     "m": ("math definitions", NO_EFFECT, "presentation, dropped from the output"),
     "O": ("format overrides", NO_EFFECT, "presentation, dropped from the output"),
-    "p": ("paragraph formats", NO_EFFECT, "the Markdown mapping uses tag names, which importing doesn't change"),
+    "p": ("paragraph formats", NO_EFFECT, "the template's format properties replace the document's; Markdown has no styling to put them in yet (a stylesheet output is planned)"),
     "r": ("reference pages", NO_EFFECT, "presentation, dropped from the output"),
-    "t": ("table formats", NO_EFFECT, "tables are written as pipe tables whatever their format"),
+    "t": ("table formats", NO_EFFECT, "the template's format properties replace the document's; Markdown has no styling to put them in yet (a stylesheet output is planned)"),
     "v": ("variable definitions", APPLIED, ""),
     "x": ("conditional text settings", NOT_YET, "show/hide settings are not decoded yet"),
 }
