@@ -92,9 +92,24 @@ def decode(data: bytes, source: str = "<data>", version: str = "", variables: di
         guesser = fmtext.TagGuesser.from_data(data)
         exact = catalog.paragraph_tags(data)
         fonts = catalog.font_records(data)
+        conds = catalog.conditions(data)
+        font_conds = catalog.font_conditions(data) if conds else {}
+        major = fmtext.major_version(data)
     except fmtext.FormatError as e:
         raise NotFrameMakerError(f"{source}: {e}") from e
     doc = Document(source=source, version=version)
+
+    def condition(font: int | None, hidden: bool) -> tuple[str | None, bool]:
+        """(condition name, hidden) for text set in ``font``; the name is "" when not known."""
+        number = font_conds.get(font) if font is not None else None
+        if number is None:
+            return ("", True) if hidden else (None, False)
+        if major < 8 and number < len(conds):
+            return conds[number].name, hidden or not conds[number].shown
+        name = catalog.condition_name(number, conds, major, hidden)
+        if name is None and not hidden:
+            return None, False  # FM 8: can't tell which condition, so don't mark shown text
+        return name or "", hidden
 
     def paragraph(rp: fmtext.RawParagraph) -> Paragraph:
         fmt = exact.get(rp.para_id) if rp.para_id is not None else None
@@ -122,8 +137,32 @@ def decode(data: bytes, source: str = "<data>", version: str = "", variables: di
             else:
                 char = font_tag(f)
                 doc.tag_notes.setdefault(char, "character font, name not decoded yet")
-            runs.append(Run(text, char))
-        return Paragraph(tag, runs)
+            name, hidden = condition(f, rp.hidden)
+            runs.append(Run(text, char, name, hidden))
+        for pos, paras in sorted(rp.inserts, key=lambda x: -x[0]):
+            # hidden text that belongs inside this paragraph: split the run at pos
+            text = " ".join(p.text.strip() for p in paras)
+            name = next((n for p in paras for _, f in p.runs if (n := condition(f, True)[0])), "")
+            at = 0
+            for k, r in enumerate(runs):
+                if at + len(r.text) >= pos:
+                    cut = pos - at
+                    parts = [Run(r.text[:cut], r.char_tag, r.condition, r.hidden), Run(text, None, name, True),
+                             Run(r.text[cut:], r.char_tag, r.condition, r.hidden)]
+                    runs[k : k + 1] = [x for x in parts if x.text]
+                    break
+                at += len(r.text)
+            else:
+                runs.append(Run(text, None, name, True))
+        para = Paragraph(tag, runs)
+        keys = {(r.condition, r.hidden) for r in runs if r.text.strip()}
+        if len(keys) == 1:
+            key = keys.pop()
+            if key[0] is not None:
+                para.condition, para.hidden = key
+                for r in runs:
+                    r.condition, r.hidden = None, False
+        return para
 
     def is_reference(rp: fmtext.RawParagraph) -> bool:
         """A paragraph in a format FrameMaker keeps for its reference pages."""

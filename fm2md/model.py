@@ -16,6 +16,8 @@ class Run:
 
     text: str
     char_tag: str | None = None
+    condition: str | None = None  # conditional text: the condition's name ("" when not known)
+    hidden: bool = False  # conditional text whose condition is hidden
 
 
 @dataclass
@@ -24,6 +26,8 @@ class Paragraph:
 
     tag: str
     runs: list[Run] = field(default_factory=list)
+    condition: str | None = None  # the whole paragraph is conditional text ("" when the name isn't known)
+    hidden: bool = False  # ... and its condition is hidden
 
     @property
     def text(self) -> str:

@@ -49,6 +49,26 @@ class MarkdownRenderer:
         marker = {"bold": "**", "italic": "*", "bold-italic": "***"}.get(kind)
         return f"{lead}{marker}{core}{marker}{trail}" if marker else text
 
+    def comment_text(self, text: str) -> str:
+        """Text made safe to sit inside an HTML comment: "--" would end it early."""
+        text = text.replace("--", "&#45;&#45;")
+        return text + " " if text.endswith("-") else text
+
+    def condition_open(self, name: str, hidden: bool) -> str:
+        label = f'condition="{name}"' if name else "condition"
+        return f"<!-- {label} hidden" if hidden else f"<!-- {label} -->"
+
+    def condition_block(self, name: str, hidden: bool, body: str) -> str:
+        """A paragraph (or run of paragraphs) of conditional text."""
+        if hidden:
+            return f"{self.condition_open(name, True)}\n{self.comment_text(body)}\n-->"
+        return f"{self.condition_open(name, False)}\n{body}\n<!-- /condition -->"
+
+    def condition_inline(self, name: str, hidden: bool, text: str) -> str:
+        if hidden:
+            return f"{self.condition_open(name, True)}: {self.comment_text(text)} -->"
+        return f"{self.condition_open(name, False)}{text}<!-- /condition -->"
+
     def placeholder(self, block: Placeholder) -> str:
         if block.kind == "note":
             return f"<!-- fm2md: {block.detail} -->"
@@ -100,10 +120,31 @@ class MarkdownRenderer:
     # ----- shared machinery ------------------------------------------------
 
     def runs(self, runs: list[Run]) -> str:
-        return "".join(self.inline(self.styles.character_kind(r.char_tag), r.text) for r in runs)
+        out: list[str] = []
+        k = 0
+        while k < len(runs):
+            r = runs[k]
+            if r.condition is None:
+                out.append(self.inline(self.styles.character_kind(r.char_tag), r.text))
+                k += 1
+                continue
+            j = k
+            while j < len(runs) and (runs[j].condition, runs[j].hidden) == (r.condition, r.hidden):
+                j += 1
+            group = runs[k:j]
+            if r.hidden:
+                out.append(self.condition_inline(r.condition, True, "".join(x.text for x in group)))
+            else:
+                body = "".join(self.inline(self.styles.character_kind(x.char_tag), x.text) for x in group)
+                out.append(self.condition_inline(r.condition, False, body))
+            k = j
+        return "".join(out)
 
     def render(self, doc: Document) -> str:
         out: list[str] = []
+        # The last conditional block: (its index in out, condition, hidden, body), so a
+        # neighbour with the same condition joins it.
+        last: tuple[int, str, bool, str] | None = None
         pending_code: list[str] = []
         list_kind: str | None = None
         ol_counter = 0
@@ -129,6 +170,23 @@ class MarkdownRenderer:
             assert isinstance(block, Paragraph)
             kind = self.styles.paragraph_kind(block.tag)
             if kind == "skip":
+                continue
+            if block.condition is not None:
+                flush_code()
+                list_kind = None
+                if block.hidden:
+                    body = block.text.strip()
+                else:
+                    plain = Paragraph(block.tag, block.runs)
+                    body = self.render(Document(doc.source, doc.version, [plain])).strip()
+                if not body:
+                    continue
+                if last and last[0] == len(out) - 1 and last[1:3] == (block.condition, block.hidden):
+                    body = f"{last[3]}\n\n{body}"
+                    out[-1] = self.condition_block(block.condition, block.hidden, body)
+                else:
+                    out.append(self.condition_block(block.condition, block.hidden, body))
+                last = (len(out) - 1, block.condition, block.hidden, body)
                 continue
             if kind == "code":
                 list_kind = None

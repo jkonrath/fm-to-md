@@ -25,6 +25,7 @@ only: never paste document text or other content from a sample here.
 | E | 3 more books (two product guides and release notes) with their PDFs, the shared chapters, and the 9.0H templates | documents: mostly 10.0, the templates 9.0H, a few 7.0H |
 | F | one fiction anthology (a book of 56 documents: stories, story covers, front and back matter) with its PDF | 7.0H |
 | H | about 30 books of developer guides and API references, with XHTML output (an older text version) for some books; no PDF or MIF; several use conditional text | 7.0H |
+| L | 11 controlled FM 7.2 test files (k01 to k11: conditional text, character formats, frame and image, footnotes, tables, cross-references, markers, lists, special characters, paragraph overrides, a long flow), made in FM 7.2 from MIFs written for the project, each with the input MIF and a PDF | 7.0H (saved by FM 7.2) |
 | M | one short document with the MIF and an RTF export (Mif2Go) saved from it; uses conditional text (one condition shown, one hidden) | 8.0H (MIF from FM 8.0p277) |
 | D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
@@ -459,13 +460,29 @@ decoded, so a stale copy can't be refreshed from the source file yet.
   <angle>` and the name follows one zero byte later than in FM7. Font
   indexes used in runs and formats go past the end of the in-use part
   (77 in nearly every file), so the index rule is not settled yet.
-- **Character formats:** FM 9 and later switch fonts with `1b 02 70 XX 1b`
-  (font index XX); until the index rule above is settled the converter
-  names those runs `font-XX`. FM7 uses `1b 00 09 XX 1b`
-  (font index XX - 0xc4). For FM 7 and 8 the converter names a run after
+- **Character formats:** a font change is `1b <code> XX 1b` (font index
+  XX), where the two code bytes differ from file to file: `02 70` in most
+  FM 10 files, `03 e0`, `01 90`, `02 a0`, `04 80` and about 40 others,
+  always a first byte of 1 to 4 and a second ending in 0. Across all 513
+  samples a file uses only one code, so any such code is read as a font
+  change (before set L only three were known, so FM8 and FM 7.2 files lost
+  their character runs). FM7 also uses `1b 00 09 XX 1b`
+  (font index XX - 0xc4). For FM 9 and later, until the index rule above
+  is settled, the converter names runs `font-XX`. For FM 7 and 8 the converter names a run after
   its font record: the character format name, or Bold, Italic or
   BoldItalic for an unnamed override (only what differs from the
   paragraph's own font counts).
+- **Font numbering in files FM 7.2 made from MIF (set L).** The list
+  starts with the character catalog records (lead `00 00 <family> 00`),
+  then the fonts in use (`00 01 <family> <n>`), but the numbering puts the
+  catalog after the fonts that existed when FrameMaker read the catalog:
+  in k01 and k02, the first 13 fonts in use are 3 to 15, the two catalog
+  records 16 and 17, and the rest 18 on. Paragraph formats point at the
+  catalog numbers too (17), but no line of text does, so the reader puts
+  the catalog at the last place where none of its numbers is a text font.
+  Checked on k02 (named Emphasis, bold, italic, bold italic and Emphasis
+  plus bold all correct); sets C and D have no catalog records in the
+  list and are unchanged.
 - Numbering stops at the first record whose tail doesn't parse, since
   every later ID depends on it; paragraphs in later formats keep the font
   guess. Set B's four FM7 files each have 3 to 7 such records (some are
@@ -594,28 +611,58 @@ Checked against set C. The structures are the FM10 ones with these changes:
 
 ## Conditional text
 
-Learned from set M, where the MIF shows the layout:
+Learned from set M (FM8, with its MIF) and set L's k01 (FM 7.2, made from a
+MIF that says which words carry which condition):
 
-- FrameMaker moves **hidden** conditional text out of the flow into a text
-  flow tagged `HIDDEN`, on a page of type HiddenPage (also named
-  `HIDDEN`). Where the text was, a marker of type 10 ("Conditional
-  Text") is left with the text `+<n>`, `-<n>` or `=<n>` (shown location,
-  start and end of the hidden text). Shown conditional text stays in
-  place.
-- The binary keeps a **text-flow list**, one entry per flow:
-  `02 06 <first frame> <last frame> 00 <flags> 00 <tag>`, with frame IDs
-  as compact integers (the same numbers as segment headers) and the tag
-  length-prefixed. The HIDDEN entry has flags `0x40` or `0x50`; the
-  others seen have `0x10` or `0x11`. `fmtext.hidden_frames` reads the
-  HIDDEN entry and segments in those frames are not main flow.
-- 118 of 499 samples (FM 7 to 10) have a HIDDEN flow. Dropping it changes
-  28 outputs: one or two lines in most, a block at the start of one set H
-  chapter (the hidden text had been taken as the chapter's first page) and
-  most of one license appendix, whose hidden text the other saved copy of
-  that appendix has shown. The text is dropped because that is the saved
-  view; an option to keep it could come later.
-- The condition catalog (names, shown or hidden, style) and which
-  condition each shown run carries are not decoded.
+- **Condition catalog.** Records follow one another, starting with
+  FrameMaker's default condition, Comment:
+  `<shown 00|01> <style> <color + 1> <?> <04 | 05> 00 <name length> <name>`,
+  sometimes with two bytes between records. 05 marks FrameMaker's own
+  conditions (FM8 track changes); `FM8_SYSTEM_HIDEELEMENT` has a record of
+  another shape and is not read. FM 8 sorts the catalog by name; FM 7
+  keeps creation order (`catalog.conditions`).
+- **Which text is conditional.** Conditional text is set in a font of its
+  own, and the font record carries the condition's number:
+  `06 <weight> <angle> 00 00 00 00 01 00 <number> 01 ...` (0 for none). In
+  FM 7 the number is the condition's catalog position counting Comment as
+  0 (k01: ShowMe 1, HideMe 2). In FM 8 the numbers don't follow the sorted
+  catalog (set M: 2 and 3 for the 4th and 5th records), so a name is used
+  only when exactly one writer-made condition other than Comment has the
+  right state; shown text whose condition can't be named is not marked.
+  In set G the numbers run past the catalog, so FM 8 numbers are not
+  trusted when any does (`catalog.font_conditions`).
+- **Hidden text.** When a condition is hidden with Show/Hide, FrameMaker
+  moves its text out of the flow into a text flow tagged `HIDDEN`, on a
+  page of type HiddenPage. Where the text was, a conditional-text marker
+  (MIF type 10, stored as type `0b`) holds `+<n>`; the hidden copy starts
+  with `-<n>` and ends with `=<n>`. Marker records are
+  `<ID> 0b 00 <length> <text> 00`. In the text, `1c <k> <b1> <b2> 1c` is
+  a marker anchor; from FM 8 on, `(b1 & 0x0f) << 8 | b2` is the marker
+  ID. FM7 anchors are `1c 01 1x yy 1c` and don't match the IDs that way,
+  so FM7's hidden text can't be placed yet and goes at the end.
+  Text whose condition is hidden in the catalog but that was never moved
+  (k01: FrameMaker opened the MIF without applying Show/Hide, so the PDF
+  shows it) stays in the flow; the converter still treats it as hidden.
+- **Text-flow list**, one entry per flow:
+  `02 06 <first frame> <last frame> 00 <flags> 00 <tag>`, frame IDs as
+  compact integers (the numbers in segment headers), the tag
+  length-prefixed. HIDDEN has flags `0x40` or `0x50`, the others `0x10`
+  or `0x11` (`fmtext.text_flows`). The list also names a flow's first
+  frame: set M's first page is a segment of object type 0x1b, which the
+  reading order now takes because the flow list says it starts the flow
+  whose last frame is main flow.
+- **Output.** Conditional text becomes HTML comments. Shown text:
+  `<!-- condition="Name" -->text<!-- /condition -->`, on lines of their
+  own around whole paragraphs. Hidden text: `<!-- condition="Name" hidden: text -->`
+  inline, or `<!-- condition="Name" hidden` ... `-->` around whole
+  paragraphs, so it is kept but doesn't render. Neighbouring paragraphs
+  with the same condition share one comment. `--` inside hidden text is
+  written `&#45;&#45;` so it can't end the comment. When the condition's
+  name isn't known the comment says just `condition`.
+- 118 of 499 samples (FM 7 to 10) have a HIDDEN flow; across all samples
+  151 outputs change, nearly all by gaining comments.
+- Not decoded: text in two conditions at once (k01 has none), and the
+  condition numbering in FM 8.
 
 ## FM4 (4.0K)
 
