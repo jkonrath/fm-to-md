@@ -15,6 +15,8 @@ Paragraph tags are **exact** for FM 7 and 9 to 12 (`fm2md/catalog.py`;
 FM7 checked against MIF on Jon's controlled FM 7.2 set, FM 9 to 12 against
 the PDFs; about 98% of FM 9 to 12 paragraphs, the rest keep a font guess).
 FM8 text is read (two sample books, one structured); its tags are still guessed.
+FM4 text is read by a separate reader (`fm2md/fm4.py`), with headings guessed
+from text size.
 Character formats are exact for FM7; FM 8 to 12 runs are still named
 `font-XX`. Anchored frames are skipped and
 images are not placed in the text. See FORMAT_NOTES.md. The plan, constraints and phases
@@ -149,6 +151,16 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-15 (FM4, set K):** Jon chose to have FM4 text extraction built.
+  `fm2md/fm4.py` reads FM4's line records (16.16 fixed-point positions and
+  sizes, little-endian u16 flags, paragraph number, starting font and
+  length), groups them into paragraphs, and keeps storage order. Against
+  the four PDFs, 99.9% of PDF lines are in the output and 96% of adjacent
+  paragraphs are in order. Tags are guessed: short one-line paragraphs
+  set at least 1.5 times the body size are headings. Format records are
+  found but not linked to lines yet. `read_document` sends FM4 here; FM 5
+  and 6 are still refused.
 
 - **2026-11-15 (FM9, set J):** Jon's FM 9.0 reference book, checked
   against the Word document it was made from (98% of that text is now

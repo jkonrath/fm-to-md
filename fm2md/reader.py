@@ -8,7 +8,7 @@ for FM 7 and 9 to 12. For FM 8, and paragraphs the table misses, the tag is
 guessed from the paragraph's main font. FM7 character runs get the
 character format's name, or Bold, Italic or BoldItalic for an unnamed
 override; FM 8 and later runs are named by font index (``font-19``). Map those names in the config
-file like any other tag.
+file like any other tag. FM4 files go through fm2md.fm4: text only, tags guessed from text size.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from fm2md import catalog, fmtext
+from fm2md import catalog, fm4, fmtext
 from fm2md.model import Document, Paragraph, Placeholder, Run, Table, TableCell
 from fm2md.signature import NotFrameMakerError, parse_signature
 
@@ -47,9 +47,28 @@ def read_document(path: str | Path, variables: dict[str, str] | None = None) -> 
         raise UnsupportedFileError(f"{path}: this is a book file; pass it to 'convert' as a book")
     if sig.kind != "document":
         raise NotFrameMakerError(f"{path}: unrecognised signature <{sig.keyword} {sig.version}>")
+    if sig.major_version == 4:
+        return decode_fm4(data, str(path), sig.version)
     if sig.major_version is None or sig.major_version < 7:
         raise NotImplementedYetError(f"{path}: FrameMaker {sig.version} files are not supported yet")
     return decode(data, str(path), sig.version, variables)
+
+
+def decode_fm4(data: bytes, source: str = "<data>", version: str = "4.0") -> Document:
+    """Build a Document from an FM4 file: text in storage order, tags guessed from text size."""
+    paras = fm4.paragraphs(data)
+    doc = Document(source=source, version=version)
+    for p, tag in zip(paras, fm4.guess_tags(paras)):
+        doc.tag_notes.setdefault(tag, "FM4: guessed from text size")
+        main = p.main_font()
+        runs = []
+        for text, f in p.runs:
+            char = None if f == main else font_tag(f)
+            if char:
+                doc.tag_notes.setdefault(char, "FM4 character font, name not decoded yet")
+            runs.append(Run(text, char))
+        doc.blocks.append(Paragraph(tag, runs))
+    return doc
 
 
 def read_variables(paths: list[str | Path]) -> dict[str, str]:

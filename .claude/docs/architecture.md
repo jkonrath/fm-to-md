@@ -25,6 +25,11 @@ How a file moves through `fm2md`, and why it is split this way.
   `(text, font)` runs; `paragraph_formats` and `TagGuesser` read format
   records and guess a paragraph's tag from its font. Version differences
   (line prefix, text encoding) are keyed on the major version here.
+- `fm2md/fm4.py`: FrameMaker 4 text, a separate binary family (fixed-width
+  little-endian fields). `lines` finds line records, `paragraphs` groups
+  them by paragraph number in storage order, `decode_runs` handles the
+  `1b 08 XX 1b` font escapes, and `guess_tags` picks headings by text size.
+  `reader.decode_fm4` builds the Document; FM 5 and 6 are still refused.
 - `fm2md/catalog.py`: exact paragraph tags (FM 7 and 9 to 12) and
   character formats (FM 7). `paragraph_table` maps
   paragraph IDs to format slots, `format_ids` numbers the paragraph format
