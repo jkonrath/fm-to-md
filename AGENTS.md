@@ -151,8 +151,8 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 ## Change log
 
 - **2026-11-15 (FM9, set J):** Jon's FM 9.0 reference book, checked
-  against the Word document it was made from (95% of that text is now
-  found, up from 89%; the tags line up with its styles). Chapters there
+  against the Word document it was made from (98% of that text is now
+  found, up from 95%; the tags line up with its styles). Chapters there
   keep their first page under object type 0x02, which master- and
   reference-page frames share. The reading-order walk now takes 0x02
   segments, stops a flow at a segment that ends in 0b, drops non-main
