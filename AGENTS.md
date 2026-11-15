@@ -6,14 +6,15 @@ Read this file before making changes, and keep it current as you work.
 ## Project status
 
 Proof of concept, in Phase 2 (text extraction). `convert` writes Markdown
-for FM 7 to 12 documents and books (FM7 without character formatting yet): main-flow text in reading order (about
+for FM 7 to 12 documents and books: main-flow text in reading order (about
 99% of paragraphs in order on the FM10 samples), with character-format runs,
 and tables as pipe tables (most at their place in the text, the rest at the
 end of the file). `--variables` overrides stale variable text from shared
 variable files; `--images` saves embedded images.
-Paragraph tags are **guessed** from each paragraph's main font, because the
-paragraph-to-format link is not decoded yet; character runs are named
-`font-XX` until their names are decoded. Anchored frames are skipped and
+For FM 7 and 8, paragraph tags and character formats are **exact**
+(`fm2md/catalog.py`, checked against MIF on Jon's controlled FM 7.2 set).
+For FM 9 to 12 they are still **guessed** from each paragraph's main font,
+and character runs are named `font-XX`. Anchored frames are skipped and
 images are not placed in the text. See FORMAT_NOTES.md. The plan, constraints and phases
 come from Jon's handoff doc ("FrameMaker to Markdown Converter: Handoff").
 
@@ -64,12 +65,15 @@ supplying the tag → Markdown mapping. Details and rationale:
   definitions and replacement, embedded images, inline escapes and font
   runs, and paragraph format records. Each rule there is described in
   FORMAT_NOTES.md; keep the two in step.
-- **Tag naming (provisional):** `reader.py` names a paragraph with
-  `TagGuesser`, which matches the paragraph's main font against the
-  paragraph formats' default fonts; with no match the tag is `font-XX`.
-  Character runs in a font other than the paragraph's are tagged `font-XX`.
-  `Document.tag_notes` records how each tag was found, and `fm2md tags`
-  prints it. Replace the guess once the real format link is decoded.
+- **Tag naming:** for FM 7 and 8, `fm2md/catalog.py` reads the paragraph
+  table (paragraph ID to format slot), numbers the format records, and
+  reads the font records; `reader.py` uses the exact tag and names
+  character runs after their font record (format name, or Bold, Italic,
+  BoldItalic). Where that fails (FM 9+, or a format whose ID is unknown),
+  `TagGuesser` matches the paragraph's main font against the formats'
+  default fonts; with no match the tag is `font-XX`, and FM 9+ character
+  runs are `font-XX`. `Document.tag_notes` records guesses, and
+  `fm2md tags` prints them.
 
 - **Intermediate representation:** `Document` holds `Paragraph`s (raw
   paragraph tag + `Run`s with raw character tags) and `Placeholder`s for
@@ -143,6 +147,20 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-15:** Exact FM7 tags and character formats, from Jon's
+  controlled FM 7.2 set (13 one-change variants with MIF). New
+  `fm2md/catalog.py`: paragraph table, format IDs, font records. The FM7
+  font escape `1b 00 09 XX 1b` is decoded (font XX - 0xc4); unnamed fonts
+  become Bold, Italic or BoldItalic (new default mapping). Paragraph IDs
+  use a different two-byte integer form from object IDs (`read_index`),
+  which fixes the paragraph link in long files. FM7 candidates holding NUL
+  bytes are rejected (a false line in format data), and reference-page
+  mapping tables are left out when their tags are known. All set D files
+  match their MIF; FM10 reading order is unchanged. Anchors, variables,
+  cross-references and insets already matched the MIF. FM 9+ tags are
+  still guessed (the table reading agrees only half the time there). No
+  conditional-text sample yet.
 
 - **2026-11-14:** Tables, variables, images, insets and reading order,
   from the existing samples. Segment sequence numbers wrap at 127, so the

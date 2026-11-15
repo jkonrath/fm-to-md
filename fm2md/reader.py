@@ -3,10 +3,14 @@
 The decoding is in fm2md.fmtext (see FORMAT_NOTES.md). This module turns its
 paragraphs and font runs into model.Paragraph and model.Run.
 
-Tag names are provisional. How a paragraph points at its paragraph format is
-not decoded yet, so the paragraph tag is guessed from the paragraph's main
-font. Character formats are named by font index (``font-19``) until their
-names are decoded; map those names in the config file like any other tag.
+FM 7 and 8: paragraph tags are exact, read from the paragraph table
+(fm2md.catalog). Character runs get the character format's name, or Bold,
+Italic or BoldItalic for an unnamed override.
+
+FM 9 and later: how a paragraph points at its format is not decoded yet, so
+the paragraph tag is guessed from the paragraph's main font, and character
+formats are named by font index (``font-19``). Map those names in the config
+file like any other tag.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from fm2md import fmtext
+from fm2md import catalog, fmtext
 from fm2md.model import Document, Paragraph, Placeholder, Run, Table, TableCell
 from fm2md.signature import NotFrameMakerError, parse_signature
 
@@ -69,33 +73,52 @@ def decode(data: bytes, source: str = "<data>", version: str = "", variables: di
     try:
         items = fmtext.flow_items(data, variables)
         guesser = fmtext.TagGuesser.from_data(data)
+        exact = catalog.paragraph_tags(data)
+        fonts = catalog.font_records(data)
     except fmtext.FormatError as e:
         raise NotFrameMakerError(f"{source}: {e}") from e
     doc = Document(source=source, version=version)
 
     def paragraph(rp: fmtext.RawParagraph) -> Paragraph:
-        font = rp.main_font()
-        tag = guesser.guess(font)
-        if tag:
-            others = [n for n in guesser.candidates(font) if n != tag]
-            note = f"guessed from font {font}"
-            if others:
-                note += "; same font as " + ", ".join(others)
-        else:
-            tag = font_tag(font)
-            note = "no paragraph format with this font"
-        doc.tag_notes.setdefault(tag, note)
+        fmt = exact.get(rp.para_id) if rp.para_id is not None else None
+        if fmt and fmt.name.startswith(fmtext.REFERENCE_PREFIXES):
+            fmt = None  # a reference-page format outside a reference table: not trusted
+        font = fmt.font if fmt and fmt.font is not None else rp.main_font()
+        tag = fmt.name if fmt else None
+        if tag is None:
+            tag = guesser.guess(font)
+            if tag:
+                others = [n for n in guesser.candidates(font) if n != tag]
+                note = f"guessed from font {font}"
+                if others:
+                    note += "; same font as " + ", ".join(others)
+            else:
+                tag = font_tag(font)
+                note = "no paragraph format with this font"
+            doc.tag_notes.setdefault(tag, note)
         runs = []
         for text, f in rp.runs:
-            char = None if f == font else font_tag(f)
-            if char:
+            if f == font:
+                char = None
+            elif fonts:
+                char = catalog.character_tag(fonts.get(f), fonts.get(font))
+            else:
+                char = font_tag(f)
                 doc.tag_notes.setdefault(char, "character font, name not decoded yet")
             runs.append(Run(text, char))
         return Paragraph(tag, runs)
 
+    def is_reference(rp: fmtext.RawParagraph) -> bool:
+        """A paragraph in a format FrameMaker keeps for its reference pages."""
+        fmt = exact.get(rp.para_id) if rp.para_id is not None else None
+        return fmt is not None and fmt.name.startswith(fmtext.REFERENCE_PREFIXES)
+
     tables = unplaced = 0
     for item in items:
         if isinstance(item, fmtext.RawTable):
+            cell_paras = [p for row in item.rows for c in row for p in c.paragraphs if p.text.strip()]
+            if cell_paras and all(is_reference(p) for p in cell_paras):
+                continue
             rows = [
                 [TableCell([paragraph(p) for p in c.paragraphs], c.colspan, c.hidden) for c in row]
                 for row in item.rows

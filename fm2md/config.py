@@ -52,6 +52,7 @@ DEFAULT_CONFIG: dict[str, dict[str, str]] = {
     },
     "character": {
         "Bold": "bold",
+        "BoldItalic": "bold-italic",
         "Emphasis": "italic",
         "Italic": "italic",
         "Code": "code",

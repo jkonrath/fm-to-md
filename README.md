@@ -6,8 +6,10 @@ It uses only the Python standard library.
 
 **Status:** early proof of concept. `convert` writes the main text flow of
 FrameMaker 7 to 12 documents and books in reading order, with character
-formatting and tables. Paragraph tags are guessed from fonts for now and
-character formats are named `font-XX`. Some tables can't be placed yet and
+formatting and tables. For FrameMaker 7 and 8, paragraph tags and
+character formats (named ones, plus Bold, Italic and BoldItalic for manual
+overrides) are read exactly. For 9 to 12, paragraph tags are still guessed
+from fonts and character formats are named `font-XX`. Some tables can't be placed yet and
 are written at the end of the file after a comment. Anchored frames are
 skipped; embedded images can be saved but are not placed in the text. See
 [FORMAT_NOTES.md](FORMAT_NOTES.md).
@@ -55,10 +57,10 @@ Command = "code"
 
 Tags with no mapping are logged as warnings and written as plain text.
 
-Until the converter can read every tag name, run `fm2md tags` first. It
-shows each paragraph tag with how it was found (for example "guessed from
-font 32"), and names character formats and unmatched paragraphs by font
-index. Map those names like any other tag:
+Run `fm2md tags` first. For FrameMaker 9 to 12 files it shows each
+paragraph tag with how it was found (for example "guessed from font 32"),
+and names character formats and unmatched paragraphs by font index. Map
+those names like any other tag:
 
 ```toml
 [paragraph]
