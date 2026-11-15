@@ -330,10 +330,14 @@ class Segment:
     col: int | None = None  # column index, for a table cell
     listed: list[int] = field(default_factory=list)  # IDs from the header's first link and lists (anchored table rows)
     lines: list[Line] = field(default_factory=list)
+    hidden: bool = False  # in the HIDDEN flow: conditional text that is hidden
+    flow_start: bool = False  # first frame of a flow whose last frame is main flow (any object type)
 
     @property
     def is_main_flow(self) -> bool:
-        return self.seq is not None and self.table is None and (self.obj_type in (OBJ_BODY, OBJ_TEXT7, OBJ_TEXT7_FIRST, OBJ_FIRST) or self.seq > 1)
+        return self.seq is not None and self.table is None and not self.hidden and (
+            self.obj_type in (OBJ_BODY, OBJ_TEXT7, OBJ_TEXT7_FIRST, OBJ_FIRST) or self.seq > 1 or self.flow_start
+        )
 
 
 def segments(data: bytes) -> list[Segment]:
@@ -374,7 +378,134 @@ def segments(data: bytes) -> list[Segment]:
     if len(fm7_typed) > sum(s.obj_type == OBJ_BODY for s in segs):
         for s in fm7_typed:
             s.obj_type = OBJ_TEXT7
+    flows = text_flows(data)
+    hidden = {f for fl in flows if fl.tag == HIDDEN_FLOW for f in (fl.first, fl.last)}
+    for s in segs:
+        s.hidden = s.frame in hidden
+    # A flow's first frame can have an object type of its own (0x1b in one FM8 file);
+    # the flow list says which frame starts the flow that the main-flow segments end.
+    main_frames = {s.frame for s in segs if s.is_main_flow}
+    starts = {fl.first for fl in flows if fl.tag != HIDDEN_FLOW and fl.last in main_frames and fl.first != fl.last}
+    for s in segs:
+        if s.frame in starts and s.seq == 1 and s.table is None and not s.hidden:
+            s.flow_start = True
     return segs
+
+
+# A conditional-text marker (MIF type 10): <ID> 0b 00 <length> <+|-|=><number> 00.
+# FrameMaker leaves +N where hidden text was taken out, and -N and =N at the
+# start and end of that text in the HIDDEN flow.
+_COND_MARKER_RE = re.compile(rb"\x0b\x00([\x02-\x10])([+\-=]\d+)\x00")
+
+
+def conditional_markers(data: bytes) -> dict[int, str]:
+    """Marker ID to the text of each conditional-text marker (``+N``, ``-N``, ``=N``)."""
+    out: dict[int, str] = {}
+    for m in _COND_MARKER_RE.finditer(data):
+        if m.group(1)[0] != len(m.group(2)):
+            continue
+        i = m.start()
+        if i >= 2 and data[i - 2] == 0:
+            mid = data[i - 1]
+        elif i >= 3 and data[i - 3] == 0 and 0x80 <= data[i - 2] < 0xC0:
+            mid = (data[i - 2] & 0x3F) << 8 | data[i - 1]
+        else:
+            continue
+        out[mid] = m.group(2).decode("ascii")
+    return out
+
+
+def _place_hidden(
+    data: bytes, segs: list[Segment], font_at: dict[int, int | None], enc: str, out: list
+) -> None:
+    """Put the HIDDEN flow's paragraphs back where FrameMaker took them out.
+
+    Each piece of hidden text starts with a ``-N`` marker; the main text has a
+    ``+N`` marker where it was. A piece whose place is at the start of a
+    paragraph goes in as paragraphs before it; one in the middle goes into
+    that paragraph. Pieces whose place isn't found go at the end. Marker IDs
+    are read this way only from FM 8 on; in FM 7 the anchors are numbered
+    differently, so FM 7's hidden text all goes at the end.
+    """
+    hidden: list[RawParagraph] = []
+    last: RawParagraph | None = None
+    for seg in segs:
+        if not seg.hidden:
+            continue
+        for line in seg.lines:
+            paras = [last] if last is not None else []
+            para = _add_line(paras, line, font_at[line.offset], enc)
+            if para is not last:
+                para.hidden = True
+                hidden.append(para)
+                last = para
+    hidden = [p for p in hidden if p.text.strip()]
+    if not hidden:
+        return
+    markers = conditional_markers(data) if major_version(data) >= 8 else {}
+    # Split into pieces, one per -N marker.
+    pieces: list[tuple[str | None, list[RawParagraph]]] = []
+    for p in hidden:
+        start = next((markers[i][1:] for _, i in p.refs if markers.get(i, "").startswith("-")), None)
+        if start is not None or not pieces:
+            pieces.append((start, [p]))
+        else:
+            pieces[-1][1].append(p)
+    where: dict[str, tuple[RawParagraph, int]] = {}
+    for item in out:
+        if isinstance(item, RawParagraph):
+            for pos, i in item.refs:
+                t = markers.get(i, "")
+                if t.startswith("+"):
+                    where.setdefault(t[1:], (item, pos))
+    for number, paras in pieces:
+        host = where.get(number) if number is not None else None
+        if host is None:
+            out.extend(paras)
+            continue
+        para, pos = host
+        if para.text[:pos].strip():
+            para.inserts.append((pos, paras))
+        else:
+            at = next(k for k, item in enumerate(out) if item is para)
+            out[at:at] = paras
+
+
+HIDDEN_FLOW = "HIDDEN"  # FrameMaker keeps hidden conditional text in a flow with this tag
+
+
+@dataclass
+class TextFlow:
+    first: int  # first and last text frame
+    last: int
+    flags: int
+    tag: str
+
+
+# A text-flow list entry: 02 06 <first frame> <last frame> 00 <flags> 00 <tag length> <tag>.
+_FLOW_RE = re.compile(rb"\x02\x06([\x00-\x7f]|[\x80-\xbf].)([\x00-\x7f]|[\x80-\xbf].)\x00(.)\x00([\x00-\x3f])", re.S)
+
+
+def text_flows(data: bytes) -> list[TextFlow]:
+    """Entries of the text-flow list. The HIDDEN entry (flags 0x40 or 0x50) is always
+    found; other entries are taken only next to it, since the pattern is short."""
+    m = re.search(rb"\x02\x06([\x00-\x7f]|[\x80-\xbf].)([\x00-\x7f]|[\x80-\xbf].)\x00.\x00\x06HIDDEN", data, re.S)
+    if m is None:
+        return []
+    lo, hi = max(0, m.start() - 600), m.end() + 64
+    out: list[TextFlow] = []
+    for f in _FLOW_RE.finditer(data, lo, hi):
+        n = f.group(4)[0]
+        tag = data[f.end() : f.end() + n]
+        if len(tag) < n or not all(0x20 <= c < 0x7F for c in tag):
+            continue
+        out.append(TextFlow(read_int(f.group(1), 0)[0], read_int(f.group(2), 0)[0], f.group(3)[0], tag.decode("ascii")))
+    return out
+
+
+def hidden_frames(data: bytes) -> set[int]:
+    """Text frames of the HIDDEN flow, which holds conditional text whose condition is hidden."""
+    return {f for fl in text_flows(data) if fl.tag == HIDDEN_FLOW for f in (fl.first, fl.last)}
 
 
 SEQ_WRAP = 127  # sequence numbers run 1..127 and then start again at 1
@@ -466,13 +597,20 @@ _MAP = {0x08: "\t", 0x09: "\t", 0x11: " "}  # tab, tab, hard space
 
 
 def decode_runs(
-    raw: bytes, font: int | None, encoding: str, marks: list[tuple[int, int]] | None = None
+    raw: bytes,
+    font: int | None,
+    encoding: str,
+    marks: list[tuple[int, int]] | None = None,
+    refs: list[tuple[int, int]] | None = None,
 ) -> tuple[list[tuple[str, int | None]], int | None]:
     """Split one line into (text, font) runs. Returns the runs and the font at the end of the line.
 
     ``1b 02 70 XX 1b`` switches to font XX; in FM7, ``1b 00 09 XX 1b`` switches
     to font XX - 0xc4. Other escapes (anchors, object references) are dropped; when ``marks`` is given, each
     anchor ``1c <k> c0 XX 1c`` is recorded there as (position in the line's text, XX).
+    When ``refs`` is given, other three-byte anchors ``1c <k> <b1> <b2> 1c`` are
+    recorded there as (position, (b1 & 0x0f) << 8 | b2): in FM 8 and later that
+    number is a marker's ID (see conditional_markers).
     """
     runs: list[tuple[str, int | None]] = []
     buf = bytearray()
@@ -493,19 +631,23 @@ def decode_runs(
             end = next((e for e in (i + 4, i + 3) if e < len(raw) and raw[e] == b), None)
             if end is not None:
                 payload = raw[i + 1 : end]
-                if b == 0x1B and payload[:2] in (b"\x02\x70", b"\x03\xe0"):  # FM9+, FM8
-                    flush()
-                    if len(payload) == 3:
-                        font = payload[2]
-                elif b == 0x1B and len(payload) == 3 and payload[:2] == b"\x01\x90":  # FM7, some files
+                if b == 0x1B and len(payload) == 3 and 1 <= payload[0] <= 4 and payload[1] & 0x0F == 0:
+                    # 1b <code> XX 1b: font XX. The two code bytes differ from file to
+                    # file (02 70 in most FM 10 files, 03 e0, 01 90, 04 80...), but a
+                    # file uses only one.
                     flush()
                     font = payload[2]
+                elif b == 0x1B and payload[:2] in (b"\x02\x70", b"\x03\xe0"):
+                    flush()  # a two-byte form: no font given
                 elif b == 0x1B and len(payload) == 3 and payload[:2] == b"\x00\x09" and payload[2] >= FM7_FONT_ESCAPE:
                     flush()
                     font = payload[2] - FM7_FONT_ESCAPE
                 elif b == 0x1C and marks is not None and len(payload) == 3 and payload[1] == 0xC0:
                     flush()
                     marks.append((sum(len(t) for t, _ in runs), payload[2]))
+                elif b == 0x1C and refs is not None and len(payload) == 3:
+                    flush()
+                    refs.append((sum(len(t) for t, _ in runs), (payload[1] & 0x0F) << 8 | payload[2]))
                 i = end + 1
                 continue
         if b in _DROP:
@@ -525,6 +667,10 @@ class RawParagraph:
     para_id: int | None
     runs: list[tuple[str, int | None]] = field(default_factory=list)
     marks: list[tuple[int, int]] = field(default_factory=list)  # (position in text, anchor number)
+    refs: list[tuple[int, int]] = field(default_factory=list)  # (position in text, marker ID), other anchors
+    hidden: bool = False  # hidden conditional text (from the HIDDEN flow)
+    # Hidden conditional text that belongs inside this paragraph: (position in text, paragraphs).
+    inserts: list[tuple[int, list["RawParagraph"]]] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -561,10 +707,12 @@ def _add_line(out: list[RawParagraph], line: Line, font: int | None, enc: str) -
     if line.starts_paragraph or not out:
         out.append(RawParagraph(line.para))
     marks: list[tuple[int, int]] = []
-    runs, _ = decode_runs(line.raw, font, enc, marks)
+    refs: list[tuple[int, int]] = []
+    runs, _ = decode_runs(line.raw, font, enc, marks, refs)
     para = out[-1]
     base = len(para.text)
     para.marks += [(base + pos, n) for pos, n in marks]
+    para.refs += [(base + pos, n) for pos, n in refs]
     for text, f in runs:
         if para.runs and para.runs[-1][1] == f:
             para.runs[-1] = (para.runs[-1][0] + text, f)
@@ -574,8 +722,8 @@ def _add_line(out: list[RawParagraph], line: Line, font: int | None, enc: str) -
 
 
 def paragraphs(data: bytes) -> list[RawParagraph]:
-    """Main-flow paragraphs in reading order, with font runs (tables left out)."""
-    return [item for item in flow_items(data) if isinstance(item, RawParagraph)]
+    """Main-flow paragraphs in reading order, with font runs (tables and hidden text left out)."""
+    return [item for item in flow_items(data) if isinstance(item, RawParagraph) and not item.hidden]
 
 
 def table_cell_count(data: bytes) -> int:
@@ -845,6 +993,7 @@ def flow_items(data: bytes, variables: dict[str, str] | None = None) -> list[Raw
             if table.title().strip() and table.title().strip() not in REFERENCE_TABLE_TITLES:
                 table.anchored = False
                 out.append(table)
+    _place_hidden(data, segs, font_at, enc, out)
     if variables:
         own = user_variables(data)
         for item in out:

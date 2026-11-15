@@ -1,4 +1,4 @@
-"""Exact paragraph tags (FM 7, 9 to 12) and character formats (FM 7).
+"""Exact paragraph tags (FM 7 to 12; FM 8 when checked) and character formats (FM 7).
 
 Standard library only; see FORMAT_NOTES.md ("Paragraph table", "Format IDs",
 "Font records", "Catalog and overrides"). The FM 7 rules were learned from a
@@ -226,25 +226,46 @@ def paragraph_table(data: bytes) -> dict[int, int]:
     return best
 
 
-def paragraph_tags(data: bytes) -> dict[int, Format]:
-    """Paragraph ID to its paragraph format (FM 7, 9 to 12). Empty if either list isn't found.
+FM8_MIN_AGREEMENT = 0.6  # share of non-empty paragraphs whose format's font is the text's main font
 
-    Empty for FM 8: its table and format records are found, but the slots
-    don't line up with the format numbering yet, and a wrong exact tag is
-    worse than a guess.
+
+def paragraph_tags(data: bytes) -> dict[int, Format]:
+    """Paragraph ID to its paragraph format (FM 7 to 12). Empty if either list isn't found.
+
+    FM 8 is checked first: in one sample book (over 128 formats) the slots
+    don't line up with the format numbering, while a smaller FM 8 file matches
+    its MIF exactly. A wrong exact tag is worse than a guess, so FM 8 tags are
+    used only when the formats' fonts agree with the text's fonts. Across 41
+    FM 8 samples the misaligned files agree on 15% of paragraphs or fewer and
+    the rest on 89% or more (font overrides account for the gap).
     """
-    if major_version(data) == 8:
-        return {}
     ids = format_ids(data)
-    return {pid: ids[slot] for pid, slot in paragraph_table(data).items() if slot in ids}
+    tags = {pid: ids[slot] for pid, slot in paragraph_table(data).items() if slot in ids}
+    if major_version(data) == 8 and not _fonts_agree(data, tags):
+        return {}
+    return tags
+
+
+def _fonts_agree(data: bytes, tags: dict[int, Format]) -> bool:
+    from fm2md.fmtext import paragraphs  # here, not at the top: fmtext is large and this is FM 8 only
+
+    agree = total = 0
+    for p in paragraphs(data):
+        fmt = tags.get(p.para_id) if p.para_id is not None else None
+        if fmt is None or fmt.font is None or not p.text.strip():
+            continue  # an empty paragraph has no text font to compare
+        total += 1
+        agree += fmt.font == p.main_font()
+    return total > 0 and agree >= FM8_MIN_AGREEMENT * total
 
 
 # ----- font records ---------------------------------------------------------------
 
 FONT_INDEX_BASE = 3
 
-# 00 01 <family> <n> (81 00 | 00) 06 <weight> <angle>
-_FONT_LEAD = re.compile(rb"\x00\x01[\x01-\x7f][\x01-\x0f](?:\x81\x00|\x00)\x06([\x00-\x0f])([\x00-\x0f])", re.S)
+# 00 01 <family> <n> ... for fonts in use; 00 00 <family> 00 ... for character catalog
+# records, which FM 7.2 puts at the start of the list (a paragraph format has 00 00 <family> <n>).
+_FONT_LEAD = re.compile(rb"\x00(?:\x01[\x01-\x7f][\x01-\x0f]|\x00[\x01-\x7f]\x00)(?:\x81\x00|\x00)\x06([\x00-\x0f])([\x00-\x0f])", re.S)
 _FONT_NAME = re.compile(rb"\x00{2,}\x01\x00\x00\x01\x00\x00([\x01-\x3f])", re.S)
 _REGULAR_WEIGHT = 0x06
 _REGULAR_ANGLE = 0x01
@@ -255,6 +276,7 @@ class FontRecord:
     name: str | None  # character tag, when the text uses a named character format
     bold: bool
     italic: bool
+    condition: int = 0  # condition number of conditional text set in this font; 0 for none
 
 
 def _font_name(data: bytes, i: int, end: int) -> str | None:
@@ -268,32 +290,155 @@ def _font_name(data: bytes, i: int, end: int) -> str | None:
     return name.decode("ascii")
 
 
-def font_records(data: bytes) -> dict[int, FontRecord]:
-    """Font index to font record (FM 7). Empty if the list isn't found.
+def _condition_byte(data: bytes, i: int) -> int:
+    """The condition number in a font record whose lead ends at ``i`` (0 for none)."""
+    return data[i + 6] if data[i : i + 6] == b"\x00\x00\x00\x00\x01\x00" and i + 6 < len(data) else 0
 
-    The list is the longest run of records less than 0x60 bytes apart.
-    """
-    if major_version(data) >= 8:
-        return {}
+
+def _chains(matches: list[re.Match[bytes]]) -> list[list[re.Match[bytes]]]:
     chains: list[list[re.Match[bytes]]] = []
-    for m in _FONT_LEAD.finditer(data):
+    for m in matches:
         if chains and m.start() - chains[-1][-1].start() <= 0x60:
             chains[-1].append(m)
         else:
             chains.append([m])
+    return chains
+
+
+def _text_fonts(data: bytes) -> set[int]:
+    from fm2md.fmtext import paragraphs  # here: only needed for files saved by FM 7.2
+
+    return {f for p in paragraphs(data) for _, f in p.runs if f is not None}
+
+
+def font_records(data: bytes) -> dict[int, FontRecord]:
+    """Font index to font record (FM 7). Empty if the list isn't found.
+
+    The list is the longest run of records less than 0x60 bytes apart. Files
+    that FM 7.2 made from MIF store the character catalog records first, but
+    number them after the fonts that existed when the catalog was read: the
+    catalog takes the last place among the fonts in use that no line of
+    text is set in (set L).
+    """
+    if major_version(data) >= 8:
+        return {}
+    chains = _chains(list(_FONT_LEAD.finditer(data)))
     if not chains:
         return {}
     chain = max(chains, key=len)
     if len(chain) < 3:
         return {}
+    ends = {id(m): (chain[k + 1].start() if k + 1 < len(chain) else m.end() + 0x60) for k, m in enumerate(chain)}
+    catalog = []
+    while len(catalog) < len(chain) and data[chain[len(catalog)].start() + 1] == 0:
+        catalog.append(chain[len(catalog)])
+    in_use = chain[len(catalog) :]
+    split = len(in_use)
+    if catalog:
+        used = _text_fonts(data)
+        while split > 0 and used & set(range(split + FONT_INDEX_BASE, split + FONT_INDEX_BASE + len(catalog))):
+            split -= 1
+    order = in_use[:split] + catalog + in_use[split:]
     out: dict[int, FontRecord] = {}
-    for k, m in enumerate(chain):
-        end = chain[k + 1].start() if k + 1 < len(chain) else m.end() + 0x60
+    for k, m in enumerate(order):
         weight, angle = m.group(1)[0], m.group(2)[0]
         out[k + FONT_INDEX_BASE] = FontRecord(
-            _font_name(data, m.end(), end), weight > _REGULAR_WEIGHT + 1, angle != _REGULAR_ANGLE
+            _font_name(data, m.end(), ends[id(m)]),
+            weight > _REGULAR_WEIGHT + 1,
+            angle != _REGULAR_ANGLE,
+            _condition_byte(data, m.end()),
         )
     return out
+
+
+# FM 8 font records in use: 00 <00|01> <family> <n> (81 00 | 00) 06 <weight> <angle>. Catalog
+# records (n = 0) sit among them but are numbered elsewhere, so they are left out.
+_FONT_LEAD8 = re.compile(rb"\x00[\x00\x01](?:[\x01-\x7f]|[\x80-\xbf].)[\x01-\x0f](?:\x81\x00|\x00)\x06([\x00-\x0f])([\x00-\x0f])", re.S)
+
+
+def font_conditions(data: bytes) -> dict[int, int]:
+    """Font index to condition number, for fonts that carry one (FM 7 and 8).
+
+    FM 8 font records are not decoded otherwise: the list is the longest run
+    of records that aren't paragraph formats, numbered from 3 as in FM 7
+    (checked on one FM 8 file, whose conditional text uses the two
+    conditional fonts the list holds).
+    """
+    major = major_version(data)
+    if major < 8:
+        return {k: f.condition for k, f in font_records(data).items() if f.condition}
+    if major > 8:
+        return {}
+    formats = {f.offset for f in paragraph_formats(data)}
+    leads = [m for m in _FONT_LEAD8.finditer(data) if not any(m.start() <= o < m.start() + 8 for o in formats)]
+    chains = _chains(leads)
+    if not chains:
+        return {}
+    chain = max(chains, key=len)
+    out = {}
+    for k, m in enumerate(chain):
+        c = _condition_byte(data, m.end())
+        if c:
+            out[k + FONT_INDEX_BASE] = c
+    # A number past the end of the catalog means the list is misread (one sample
+    # book, the one whose paragraph slots are misaligned too).
+    if out and max(out.values()) >= len(conditions(data)):
+        return {}
+    return out
+
+
+# ----- conditions ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Condition:
+    name: str
+    shown: bool
+    system: bool  # FrameMaker's own (track changes and the like), not one a writer made
+
+
+# <shown> <style> <color + 1> <?> <04 | 05 for FrameMaker's own> 00 <name length> <name>
+_CONDITION_RE = re.compile(rb"([\x00\x01])[\x00-\x07].[\x00-\x0f]([\x04\x05])\x00([\x01-\x3f])", re.S)
+
+
+def conditions(data: bytes) -> list[Condition]:
+    """The condition catalog in file order; empty if not found.
+
+    The catalog starts with FrameMaker's default condition, Comment. Records
+    follow one another, sometimes with two bytes between them.
+    """
+    start = data.find(b"\x00\x07Comment")
+    if start < 5:
+        return []
+    out: list[Condition] = []
+    i = start - 5
+    while True:
+        for skip in (0, 1, 2):
+            m = _CONDITION_RE.match(data, i + skip)
+            if m:
+                n = m.group(3)[0]
+                name = data[m.end() : m.end() + n]
+                if len(name) == n and all(0x20 <= c < 0x7F for c in name):
+                    break
+        else:
+            return out
+        tag = name.decode("ascii")
+        out.append(Condition(tag, m.group(1)[0] == 1, m.group(2)[0] == 5 or tag.startswith("FM8_")))
+        i = m.end() + n
+
+
+def condition_name(number: int, conds: list[Condition], major: int, hidden: bool) -> str | None:
+    """The name of condition ``number`` as a font record gives it.
+
+    FM 7 numbers conditions by catalog position from 0 (Comment), checked
+    on set L. FM 8 sorts its catalog by name, so the numbers there can't be
+    read from it; the name is used only when one condition a writer made
+    has the right state (hidden for hidden text), not counting Comment.
+    """
+    if major < 8:
+        return conds[number].name if 0 < number < len(conds) else None
+    cands = [c for c in conds if not c.system and c.shown != hidden and c.name != "Comment"]
+    return cands[0].name if len(cands) == 1 else None
 
 
 def character_tag(font: FontRecord | None, base: FontRecord | None) -> str | None:

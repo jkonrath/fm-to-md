@@ -17,7 +17,9 @@ How a file moves through `fm2md`, and why it is split this way.
   here so version-specific decoding can branch on `Signature.major_version`.
 - `fm2md/fmtext.py`: binary text decoding (FORMAT_NOTES.md explains each
   rule). `iter_lines` finds line records and decodes their delta-coded
-  headers; `segments` groups lines and marks table cells; `flow_chains`
+  headers; `segments` groups lines and marks table cells and the HIDDEN
+  flow (`text_flows`, hidden conditional text, put back at its markers by
+  `flow_items`); `flow_chains`
   walks body segments in reading order (sequence numbers wrap, so they
   can't be sorted); `table_rows` reads table row records; `flow_items`
   yields paragraphs and tables in order, with variable replacement;
@@ -37,7 +39,9 @@ How a file moves through `fm2md`, and why it is split this way.
   `character_tag` name character runs (format name, or Bold, Italic,
   BoldItalic for overrides). The format record tail differs by version
   (`_record_skip` takes the major version); `font_records` returns empty
-  for FM 8 and later, `paragraph_tags` for FM 8.
+  for FM 8 and later; `conditions`, `font_conditions` and `condition_name`
+  read the condition catalog and which fonts carry a condition. `paragraph_tags` checks FM 8 results against the
+  text's fonts and returns empty when they disagree.
 - `fm2md/reader.py`: binary `.fm` → `Document`, on top of `fmtext` and
   `catalog`. Names paragraphs with the exact tag when `catalog` has one,
   else the guessed tag (or `font-XX`), and character runs from the font
@@ -54,7 +58,8 @@ How a file moves through `fm2md`, and why it is split this way.
 - `fm2md/config.py`: `StyleMap`, built from `DEFAULT_CONFIG` with an optional
   JSON/TOML file merged over it. Unknown tags fall back to `p`/`plain` and are
   logged once each.
-- `fm2md/markdown.py`: `MarkdownRenderer` (plain Markdown). Flavors subclass it
+- `fm2md/markdown.py`: `MarkdownRenderer` (plain Markdown; conditional text as
+  HTML comments through the `condition_*` hooks). Flavors subclass it
   and override hooks (`escape`, `inline`, `heading`, `code_block`,
   `placeholder`); register them in `FLAVORS` so `--flavor` picks them up.
   Consecutive code paragraphs become one fenced block; consecutive list

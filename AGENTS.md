@@ -15,7 +15,10 @@ change the output so far. `--images` saves embedded images.
 Paragraph tags are **exact** for FM 7 and 9 to 12 (`fm2md/catalog.py`;
 FM7 checked against MIF on Jon's controlled FM 7.2 set, FM 9 to 12 against
 the PDFs; about 98% of FM 9 to 12 paragraphs, the rest keep a font guess).
-FM8 text is read (two sample books, one structured); its tags are still guessed.
+FM8 text is read; FM8 tags are exact when the format fonts agree with the
+text's fonts (checked against one FM8 MIF), and guessed otherwise (set G).
+Conditional text is kept as HTML comments naming the condition (hidden text
+commented out, put back in place for FM8; FM7 hidden-flow text goes at the end).
 FM4 text is read by a separate reader (`fm2md/fm4.py`), with headings guessed
 from text size.
 Character formats are exact for FM7; FM 8 to 12 runs are still named
@@ -164,6 +167,20 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
 ## Change log
 
+- **2026-11-15 (conditional text as HTML comments, sets L and M):** Jon
+  asked for conditional text to be kept and marked, not dropped. The
+  converter now reads the condition catalog and the condition number in
+  font records, and writes shown conditional text between
+  `<!-- condition="Name" -->` and `<!-- /condition -->`, hidden text inside
+  a comment. FM8 hidden text goes back where FrameMaker took it out (its
+  `+N` marker); FM7's goes at the end. Found along the way, from k01 and
+  k02: the font-change escape code differs per file (any `1b <1-4><x0> XX
+  1b`), and FM 7.2 numbers character catalog fonts after the fonts in use,
+  so k02's character formats are now all right. Set M's missing first page
+  (object type 0x1b) is back via the text-flow list. 151 of 498 sample
+  outputs change, nearly all by gaining comments; set D still matches its
+  MIFs and set M now matches 37 paragraphs (17 before).
+
 - **2026-11-15 (--importFormats):** Jon asked for an option like DZBatcher's
   `ImportFormats`. `convert --importFormats [LETTERS=]FILE` accepts all
   twelve key letters, no letters meaning all; `--variables FILE` is now an
@@ -172,6 +189,17 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   (template formats) wait for a future stylesheet output; the rest are
   presentation and are accepted and ignored. New `fm2md/imports.py` and `tests/test_imports.py`; README has
   the letter table.
+
+- **2026-11-15 (FM8 tags and hidden text, set M):** Jon's FM 8.0 document
+  with its MIF. FM8 paragraph tags from the table and format records match
+  the MIF on every paragraph, so `catalog.paragraph_tags` now returns them
+  for FM8 when the formats' default fonts agree with the text's fonts on
+  at least 60% of non-empty paragraphs (set G, whose slots are misaligned,
+  agrees on 15% or fewer and keeps the guess; sets I and M pass). The MIF
+  also showed where hidden conditional text goes: a flow tagged HIDDEN,
+  listed in the binary's text-flow list. `fmtext.hidden_frames` finds it
+  and its segments are no longer main flow. 30 of 498 sample outputs
+  change (2 from tags, 28 from hidden text); set D still matches its MIF.
 
 - **2026-11-15 (FM4, set K):** Jon chose to have FM4 text extraction built.
   `fm2md/fm4.py` reads FM4's line records (16.16 fixed-point positions and

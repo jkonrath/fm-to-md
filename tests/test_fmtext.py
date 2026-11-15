@@ -228,6 +228,17 @@ class LongLineAndFm8Tests(unittest.TestCase):
         data = document(segment(1, line(b"One\n", para=1), line(b"Two\n", para=2, prefix=b"\x40\x81"), line(b"Three\n", para=3)))
         self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["One", "Two", "Three"])
 
+    def test_hidden_flow_text_is_dropped(self):
+        # Hidden conditional text lives in a flow tagged HIDDEN: 02 06 <first> <last> 00 <flags> 00 <tag>.
+        flows = b"\x00\x02\x06\x0d\x0d\x00\x11\x00\x01A\x00\x00\x02\x06\x29\x29\x00\x50\x00\x06HIDDEN\x00\x00"
+        data = document(
+            flows,
+            segment(1, line(b"Shown\n", para=1), frame=0x0D),
+            segment(1, line(b"Hidden\n", para=2), frame=0x29),
+        )
+        self.assertEqual(fmtext.hidden_frames(data), {0x29})
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["Shown"])
+
     def test_structured_fm8_body_segments_use_object_type_03(self):
         header = b"<MakerFile 8.0H>\r\n\x1a\x00" + b"\x00" * 40
         p8 = b"\x40\x00"
