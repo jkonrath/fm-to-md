@@ -495,6 +495,14 @@ Checked against set C. The structures are the FM10 ones with these changes:
   follows the previous line directly), end in a segment header, or end in
   a table-cell header. The search must not consume bytes, so rejected
   candidates can't hide real ones.
+- **A continuation line can have no header at all.** When nothing changes
+  from the line before (same paragraph, font and measures), the record
+  follows the previous line directly with no mask byte. Such a line is
+  accepted when the previous line didn't end its paragraph and the new one
+  doesn't start one. Before this was known, every wrapped paragraph lost
+  its later lines: set F and set B's FM7 files came out with about half
+  their text (270,000 of 498,000 characters). Set D's long-paragraph
+  variant shows it with a three-line paragraph.
 - **Line headers can omit the 0x10 measure** (masks 0x01 and 0x41 seen),
   so a header without a baseline is still a header.
 - **Object type 0x03** comes before both body segments and table cells.

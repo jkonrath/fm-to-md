@@ -285,6 +285,7 @@ def iter_lines(data: bytes):
     if strict:
         pat = re.compile(b"(?=" + pat.pattern + b")", re.S)
     prev_end = 0
+    prev_open = False  # the last line yielded continues its paragraph
     for m in pat.finditer(data):
         if m.start() < prev_end:
             continue
@@ -293,13 +294,18 @@ def iter_lines(data: bytes):
         raw = data[end : end + n]
         gap = data[prev_end : m.start()]
         k = line_header_len(gap)
+        # An FM7/8 line that continues a paragraph can have an empty header:
+        # nothing changes from the line before, so it follows that line directly.
+        continuation = not gap and prev_open and not flags & 0x20
         if strict and (
-            not k or not gap[-k] or flags & 0x80 or _CONTROL_RE.search(_ESCAPE_RE.sub(b"", raw))
+            (not continuation and (not k or not gap[-k]))
+            or flags & 0x80 or _CONTROL_RE.search(_ESCAPE_RE.sub(b"", raw))
             or not _plausible_start(gap[: len(gap) - k])
         ):
             continue
         hdr = parse_line_header(gap[len(gap) - k :]) if k else {}
         prev_end = end + n
+        prev_open = not flags & 0x40
         yield Line(m.start(), flags, raw, hdr.get("para"), hdr.get("font")), gap[: len(gap) - k]
 
 

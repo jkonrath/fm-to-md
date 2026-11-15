@@ -149,6 +149,12 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
 ## Change log
 
+- **2026-11-15 (FM7 text):** FM7 continuation lines with no header were
+  dropped, so every wrapped paragraph lost its later lines (about half the
+  text of real FM7 documents; Jon spotted it in the 07-long output). They
+  are now read. Set D tags still match the MIF, and set F's recovered text
+  matches the book PDF.
+
 - **2026-11-15 (fiction set):** Jon's FM7 fiction anthology (set F) showed
   the format block match was too strict: display weights (0a, 0c) and
   nonzero block bytes 4 and 5 hid records and shifted every later format

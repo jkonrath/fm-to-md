@@ -150,6 +150,25 @@ class FM7Tests(unittest.TestCase):
         paras = fmtext.paragraphs(self.sample7())
         self.assertEqual([p.text for p in paras], ["First line continues.", "Body text"])
 
+    def test_continuation_lines_without_a_header(self):
+        # When nothing changes from the line before, an FM7 continuation line
+        # has no header at all: the record follows the previous line directly.
+        def bare(text: bytes, flags: int) -> bytes:
+            return PREFIX7 + bytes([0x00, flags, len(text)]) + text
+
+        data = document(
+            b"\x00" * 64,
+            segment7(
+                1,
+                line(b"One ", end=False, para=1, font=0x08, prefix=PREFIX7),
+                bare(b"two ", 0x00),
+                bare(b"three.\n", 0x40),
+                line(b"Next\n", para=2, font=0x08, prefix=PREFIX7),
+            ),
+            header=HEADER7,
+        )
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["One two three.", "Next"])
+
     def test_rejects_candidates_holding_nul_bytes(self):
         # Format data can look like a line record; real text never holds a NUL byte.
         data = document(
