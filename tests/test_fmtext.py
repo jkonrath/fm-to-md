@@ -222,6 +222,23 @@ class LongLineAndFm8Tests(unittest.TestCase):
         runs, _ = fmtext.decode_runs(b"a \x1b\x03\xe0\x5c\x1bword\x1b\x03\xe0\x06\x1b b", 6, "utf-8")
         self.assertEqual(runs, [("a ", 6), ("word", 0x5C), (" b", 6)])
 
+    def test_line_prefix_can_carry_bit_0x80(self):
+        # 40 81 (FM 10+), 40 80 (FM8), 00 80 (FM7): seen on long lines and lines with
+        # links; such lines were dropped before.
+        data = document(segment(1, line(b"One\n", para=1), line(b"Two\n", para=2, prefix=b"\x40\x81"), line(b"Three\n", para=3)))
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["One", "Two", "Three"])
+
+    def test_structured_fm8_body_segments_use_object_type_03(self):
+        header = b"<MakerFile 8.0H>\r\n\x1a\x00" + b"\x00" * 40
+        p8 = b"\x40\x00"
+        data = document(
+            segment(1, line(b"First page\n", para=1, prefix=p8), obj_type=0x03),
+            segment(2, line(b"Second page\n", para=2, prefix=p8), obj_type=0x03),
+            header=header,
+        )
+        self.assertTrue(all(s.is_main_flow for s in fmtext.segments(data)))
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["First page", "Second page"])
+
 
 class FormatTests(unittest.TestCase):
     def test_paragraph_formats(self):

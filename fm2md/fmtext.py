@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 # Line-record prefix by major version: P1, P2. P2 can also carry bit 0x10.
 _PREFIX = {7: (0x00, 0x00), 8: (0x40, 0x00), 9: (0x40, 0x00), 10: (0x40, 0x01), 11: (0x40, 0x01), 12: (0x40, 0x01)}
 _P2_EXTRA = 0x10
+_P2_EXTRA8 = 0x80  # seen in FM8 files (structured ones most), mostly on lines over 127 bytes
 _FLAGS_HI = b"\x00\x02\x20\x22\x40\x42"
 
 PARA_START = 0x20
@@ -275,7 +276,7 @@ def iter_lines(data: bytes):
     """Yield (Line, gap before it) for each text-line record, in storage order."""
     p1, p2 = line_prefix(data)
     pat = re.compile(
-        re.escape(bytes([p1])) + b"[" + re.escape(bytes([p2, p2 | _P2_EXTRA])) + b"]"
+        re.escape(bytes([p1])) + b"[" + re.escape(bytes([p2, p2 | _P2_EXTRA, p2 | _P2_EXTRA8, p2 | _P2_EXTRA | _P2_EXTRA8])) + b"]"
         b"([" + re.escape(_FLAGS_HI) + b"])(.)(.)",
         re.S,
     )
@@ -336,8 +337,10 @@ class Segment:
 
 def segments(data: bytes) -> list[Segment]:
     """Group lines into segments in storage order."""
-    obj_re = _OBJ_RE7 if major_version(data) < 8 else _OBJ_RE
+    major = major_version(data)
+    obj_re = _OBJ_RE7 if major < 8 else _OBJ_RE
     segs: list[Segment] = []
+    fm7_typed: list[Segment] = []  # FM8 segments that have FM7's body object type
     cur: Segment | None = None
     for line, pre in iter_lines(data):
         obj = None
@@ -345,8 +348,16 @@ def segments(data: bytes) -> list[Segment]:
             for obj in obj_re.finditer(pre):
                 pass
         hdr = parse_segment_header(pre)
+        alt = None
+        if major == 8 and hdr and not obj:
+            # Structured FM8 files use FM7's object type 0x03 for body text. Looked for
+            # only before a segment header: elsewhere the pattern also matches inside text.
+            for alt in _OBJ_RE7.finditer(pre):
+                pass
         if hdr or obj or cur is None or len(pre) > 96 or _CELL_END_RE.search(pre):
             cur = Segment(line.offset, obj_type=obj.group(1)[0] if obj else None)
+            if alt and alt.group(1)[0] == OBJ_TEXT7:
+                fm7_typed.append(cur)
             if hdr:
                 cur.frame, cur.seq = hdr.frame, hdr.seq
                 first = [hdr.links[0]] if hdr.links[0] else []
@@ -357,6 +368,11 @@ def segments(data: bytes) -> list[Segment]:
                 cur.row, cur.col = read_int(cell.group(2), 0)[0], cell.group(3)[0]
             segs.append(cur)
         cur.lines.append(line)
+    # Only where 0x03 is the main body type: in unstructured FM8 files a few other
+    # flows have it too, and taking them puts reference-page lists in the text.
+    if len(fm7_typed) > sum(s.obj_type == OBJ_BODY for s in segs):
+        for s in fm7_typed:
+            s.obj_type = OBJ_TEXT7
     return segs
 
 

@@ -14,7 +14,7 @@ variable files; `--images` saves embedded images.
 Paragraph tags are **exact** for FM 7 and 9 to 12 (`fm2md/catalog.py`;
 FM7 checked against MIF on Jon's controlled FM 7.2 set, FM 9 to 12 against
 the PDFs; about 98% of FM 9 to 12 paragraphs, the rest keep a font guess).
-FM8 text is read (one sample book); its tags are still guessed.
+FM8 text is read (two sample books, one structured); its tags are still guessed.
 Character formats are exact for FM7; FM 8 to 12 runs are still named
 `font-XX`. Anchored frames are skipped and
 images are not placed in the text. See FORMAT_NOTES.md. The plan, constraints and phases
@@ -149,6 +149,17 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-15 (FM8 structured, set I):** First structured sample, an
+  FM8 API reference with its PDF. Line records whose prefix has bit 0x80
+  set (all versions) are now read; they were dropped, which lost table
+  heading rows, links and, in this set, most function signatures (43 of
+  486 sample files gain text). In FM8 files where object type
+  0x03 (before a segment header) outnumbers 0x11, it is main flow, so the
+  structured documents give their text (several were empty); no other
+  sample file changes. Open: the long document's first
+  section is still missing (reading-order start; see FORMAT_NOTES).
+  Set D still matches its MIF.
 
 - **2026-11-15 (FM7, set H):** Jon's large FM7 developer-docs set, checked
   against its XHTML output. Three fixes: object type 0x01 (a chapter's

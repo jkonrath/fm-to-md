@@ -18,6 +18,7 @@ only: never paste document text or other content from a sample here.
 | A | one document, no PDF | 12.0 |
 | B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
 | C | controlled reference: one small document made by Jon, with its PDF | 7.0H (saved by FM 7.0) |
+| I | one structured (XML-based) book: an API reference built from Doxygen XML (10 documents), with the book's PDF, plus the EDD, read/write rules and templates | 8.0H |
 | G | one book (52 documents) of a product manual, no PDF | 8.0H |
 | E | 3 more books (two product guides and release notes) with their PDFs, the shared chapters, and the 9.0H templates | documents: mostly 10.0, the templates 9.0H, a few 7.0H |
 | F | one fiction anthology (a book of 56 documents: stories, story covers, front and back matter) with its PDF | 7.0H |
@@ -141,6 +142,14 @@ Text is stored **one laid-out line at a time**. Each line record is:
   every version.
   `P2` can also have bit `0x10` set (`40 11`); generated TOC entries all
   do. Missing that form dropped every line of a generated list.
+  `P2` can also have bit `0x80` set, in every version (`00 80` in FM7,
+  `40 80` in FM8, `40 81` in FM 10 and 12, also with `0x10`). Most such
+  lines are long (over 127 bytes) or hold a hypertext link; what the bit
+  means is not known. Missing that form dropped those lines: table
+  heading rows, URLs, the last paragraph of a story, and in set I most
+  function signatures. Allowing it changed output in 43 of 486 sample
+  files, each by adding text (some table rows gain their cells), and set
+  D still matches its MIF.
 - `flags-hi` is usually `02`; `00`, `20`, `22`, `40` and `42` also occur.
 - `flags` bit 0x20 = first line of a paragraph; bit 0x40 = last line (the
   text then ends in `0a`). Table-cell lines end in `0b`. Other bits are
@@ -563,37 +572,54 @@ Checked against set C. The structures are the FM10 ones with these changes:
 | 10.0 | `40 01` | UTF-8 | sets B and E; reading order tested; exact paragraph tags |
 | 9.0H | `40 00` | UTF-8 | sets B and E (templates); exact paragraph tags |
 | 7.0H | `00 00` | FrameRoman | sets B, C, D, F and H; exact paragraph tags and character formats (sets C and D) |
-| 8.0H | `40 00` | UTF-8 | set G; text and tables; tags guessed (see Next steps); font escape `1b 03 e0 XX 1b` |
+| 8.0H | `40 00` | UTF-8 | sets G and I; text and tables; tags guessed (see Next steps); font escape `1b 03 e0 XX 1b` |
 | 6, 11 | not seen | | |
 
 ## Next steps
 
-1. **FM8 paragraph tags (set G).** The paragraph table (slots are
+1. **Structured FM8 (set I).** Body segments there use FM7's object type
+   0x03 (`0f 3b XX 00 03`), not 0x11; the converter now takes 0x03 in FM8
+   before a segment header (elsewhere the pattern also matches inside
+   text), and only when such segments outnumber 0x11 ones: set G has a
+   few 0x03 segments too, and taking them spliced reference-page lists
+   into the text. Text carries element boundaries as `1c 03 <id> 1c` pairs, where
+   `<id>` is a two-byte compact integer (`c0 e1` ... `c0 e0`), in the same
+   form as FM7 anchors; they are dropped from the text, and elements are
+   not decoded. Inline fonts use FM7's `1b 00 09 XX 1b` in this set.
+   Open: the reading-order walk starts the main flow at a one-line
+   reference-page frame numbered 1 instead of the first page, so the first
+   chapter section of the long document is missing; sorting flow starts by
+   text size fixed it but changed 90 other files, so it was not kept.
+   Prefixes from the EDD or autonumbers (`#define`) are not in the text.
+   The PDF is tagged, and its role map names the paragraph tags in use,
+   but the page content is marked as spans, so it can't check tags
+   paragraph by paragraph.
+2. **FM8 paragraph tags (set G).** The paragraph table (slots are
    two-byte indexes there, as the files have over 128 formats) and the
    format records are found; the catalog comes first and the in-use
    records after it. But the slots don't line up with the format numbering
    (their fonts disagree with the lines' fonts), so FM8 keeps the font
    guess. A one-change pair saved by FM8 would settle it.
-2. **FM7 font list in set F.** Italic runs that the PDF shows in an
+3. **FM7 font list in set F.** Italic runs that the PDF shows in an
    italic face use font indexes past the end of the list the reader finds
    (for example 26, 31, 35), so they come out plain. The list there has
    two-byte family values (`80 39`) and leads starting `00 00`, which the
    FM7 lead pattern rejects, and the catalog sits between in-use records.
-3. **Font index to font record for FM 9 and later**, so character runs
+4. **Font index to font record for FM 9 and later**, so character runs
    get names. The list is found (see "Font records"); the indexes in use
    go past it. A one-change pair saved by FM 10 (one word given a named
    character format, another made bold by hand) would settle it.
-4. **What an override changed.** Diff an in-use record against the
+5. **What an override changed.** Diff an in-use record against the
    catalog record of the same name; needs the property layout of a record.
-5. **Anchor number to object.** Set D shows the table ID in a table anchor;
+6. **Anchor number to object.** Set D shows the table ID in a table anchor;
    frames, markers and variables still need checking. Solving it places
    the remaining tables and the images.
-6. Conditional text (set H): find which condition each run belongs to
+7. Conditional text (set H): find which condition each run belongs to
    and which conditions are shown, so hidden variants can be dropped.
    Also in set H: the tail skip rule in format numbering ("fits") misreads
    some skips as 18, so some tags shift (for example a Head1 read as
    Body); trying "lands" first for FM7 fixed some files and broke more
    (XHTML tag agreement fell from 425 to 373 paragraphs), so it stays.
-7. Remaining reading-order gaps: missed segment headers, duplicates.
-8. Straddled cells are written as empty cells; nested structure in cells
+8. Remaining reading-order gaps: missed segment headers, duplicates.
+9. Straddled cells are written as empty cells; nested structure in cells
    (lists) is flattened to `<br>`-separated lines.
