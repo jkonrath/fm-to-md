@@ -28,13 +28,44 @@ python3 -m fm2md tags chapter1.fm                 # paragraph and character tags
 python3 -m fm2md convert chapter1.fm -o out/      # writes out/chapter1.md
 python3 -m fm2md convert manual.book -o out/ --config styles.toml
 python3 -m fm2md info manual.book                 # chapters in book order
-python3 -m fm2md convert manual.book -o out/ --variables vars.fm   # use a shared variable file's values
+python3 -m fm2md convert manual.book -o out/ --importFormats vars.fm    # import definitions from another file
+python3 -m fm2md convert manual.book -o out/ --importFormats=v=vars.fm  # variables only (same as --variables vars.fm)
 python3 -m fm2md convert chapter1.fm -o out/ --images             # also save embedded images
 ```
 
-`--variables` can be repeated; a later file wins. It replaces variable text
-that is out of date in the document with the definition from the variable
-file, as FrameMaker's "import variables" does before a book is printed.
+`--importFormats [LETTERS=]FILE.fm` imports definitions from another
+FrameMaker file before converting, like DZBatcher's `ImportFormats
+[-pflcvrtxkmBO] fromfile`. With no letters it imports everything. Put the
+letters before an `=`, with or without DZBatcher's leading dash
+(`--importFormats=-vx=vars.fm`; write it with `=` after the option, since
+a value that starts with `-` would be read as an option). The option can be
+repeated, and a later file wins. `--variables FILE.fm` is kept and means
+`--importFormats=v=FILE.fm`.
+
+| Letter | Imports | In the Markdown output |
+| --- | --- | --- |
+| `v` | variable definitions | applied: stale variable text is replaced, as FrameMaker's "import variables" does before a book is printed |
+| `c` | cross-reference formats | not supported yet (cross-references keep the text stored in the document); warns when named |
+| `x` | conditional text settings | not supported yet (show/hide settings are not decoded); warns when named |
+| `p` | paragraph formats | no effect yet: see below |
+| `f` | character formats | no effect yet: see below |
+| `t` | table formats | no effect yet: see below |
+| `B` | manual page breaks | no effect: presentation |
+| `k` | color definitions | no effect: presentation |
+| `l` | page and column layouts | no effect: presentation |
+| `m` | math definitions | no effect: presentation |
+| `O` | format overrides | no effect: presentation |
+| `r` | reference pages | no effect: presentation |
+
+Run with `-v` to see which letters were skipped and why.
+
+`p`, `f` and `t` force a template's formats onto the document, as
+FrameMaker does to keep every chapter of a book alike: if the document's
+Head1 is italic Helvetica and the template's is bold Calibri, the
+template's wins. Tag names don't change, and plain Markdown has no place
+for fonts or spacing, so these letters change nothing yet. A later version
+may write the imported formats out as a stylesheet (for example `.css`)
+next to the Markdown.
 `--images` writes embedded TIFF and PNG images to `<name>-images/`.
 
 For a book, `convert` writes one `.md` per chapter plus `index.md` linking
