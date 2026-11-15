@@ -18,6 +18,9 @@ _LINE_START_RE = re.compile(r"^(\s*)([#>+-]|(\d+)([.)]))(\s|$)")
 
 
 class MarkdownRenderer:
+    # Joins the paragraphs of a table cell, which must stay on one line.
+    cell_break = "<br>"
+
     def __init__(self, style_map: StyleMap):
         self.styles = style_map
 
@@ -99,7 +102,7 @@ class MarkdownRenderer:
                 continue
             text = self.inline("code", p.text) if kind == "code" and p.text.strip() else self.runs(p.runs)
             parts.append(" ".join(text.split()))
-        return "<br>".join(t for t in parts if t).replace("|", "\\|")
+        return self.cell_break.join(t for t in parts if t).replace("|", "\\|")
 
     def table(self, table: Table) -> str:
         """A pipe table. A leading row with a single cell across the table is its title."""
@@ -225,4 +228,53 @@ class MarkdownRenderer:
         return self.front_matter(doc.metadata) + body
 
 
-FLAVORS: dict[str, type[MarkdownRenderer]] = {"plain": MarkdownRenderer}
+_MDX_ESCAPE_RE = re.compile(r"([\\`*_\[\]<>{}])")
+_ESM_START_RE = re.compile(r"^(\s*)([ie])(mport|xport)\b")
+
+
+class MdxRenderer(MarkdownRenderer):
+    """MDX, as Fern Docs and other MDX sites read it.
+
+    MDX is stricter than Markdown: HTML comments are a syntax error, so
+    comments become JSX comments (``{/* ... */}``); braces start JavaScript
+    expressions and are escaped; void HTML tags must be self-closed; and a
+    paragraph starting with ``import`` or ``export`` would be read as code.
+    """
+
+    cell_break = "<br />"
+
+    def escape(self, text: str) -> str:
+        return _MDX_ESCAPE_RE.sub(r"\\\1", text)
+
+    def escape_line_start(self, line: str) -> str:
+        line = super().escape_line_start(line)
+        # A character reference keeps the word as text without changing how it reads.
+        return _ESM_START_RE.sub(lambda m: f"{m.group(1)}&#{ord(m.group(2))};{m.group(3)}", line, count=1)
+
+    def comment_text(self, text: str) -> str:
+        """Text made safe inside a JSX comment: only "*/" would end it early."""
+        return text.replace("*/", "* /")
+
+    def comment(self, text: str) -> str:
+        return "{/* " + self.comment_text(text) + " */}"
+
+    def condition_block(self, name: str, hidden: bool, body: str) -> str:
+        label = f'condition="{name}"' if name else "condition"
+        if hidden:
+            return "{/* " + label + " hidden\n" + self.comment_text(body) + "\n*/}"
+        return "{/* " + label + " */}\n" + body + "\n{/* /condition */}"
+
+    def condition_inline(self, name: str, hidden: bool, text: str) -> str:
+        label = f'condition="{name}"' if name else "condition"
+        if hidden:
+            return self.comment(f"{label} hidden: {text}")
+        return self.comment(label) + text + self.comment("/condition")
+
+    def placeholder(self, block: Placeholder) -> str:
+        if block.kind == "note":
+            return self.comment(f"fm2md: {block.detail}")
+        detail = f": {block.detail}" if block.detail else ""
+        return self.comment(f"fm2md: {block.kind} not converted{detail}")
+
+
+FLAVORS: dict[str, type[MarkdownRenderer]] = {"plain": MarkdownRenderer, "mdx": MdxRenderer}
