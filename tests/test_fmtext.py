@@ -239,6 +239,25 @@ class LongLineAndFm8Tests(unittest.TestCase):
         self.assertTrue(all(s.is_main_flow for s in fmtext.segments(data)))
         self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["First page", "Second page"])
 
+    def test_first_frame_with_object_type_02_and_flow_ends(self):
+        # FM9+: a chapter's first text frame can have object type 0x02, which master-
+        # and reference-page frames also have. Those are one-segment flows numbered 1
+        # that end in 0b, so they can't continue into the body or be kept beside it.
+        data = document(
+            segment(1, line(b"Running header\x0b", para=9), obj_type=0x02, frame=0x05),
+            segment(1, line(b"openObjectId <$relfilename> <$ObjectId> and more building blocks\x0b", para=8), obj_type=0x02, frame=0x07),
+            segment(1, line(b"First page\n", para=1), obj_type=0x02, frame=0x0A),
+            segment(2, line(b"Second page\n", para=2), frame=0x0C),
+        )
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["First page", "Second page"])
+
+    def test_one_page_flow_of_type_02_beats_a_reference_page(self):
+        data = document(
+            segment(1, line(b"openObjectId <$relfilename>:<$ObjectType> <$ObjectId> <$paratext>\x0b", para=8), obj_type=0x02, frame=0x07),
+            segment(1, line(b"Contents\n", para=1), line(b"Chapter one\x0b", para=2), obj_type=0x02, frame=0x0A),
+        )
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)][0], "Contents")
+
 
 class FormatTests(unittest.TestCase):
     def test_paragraph_formats(self):

@@ -150,6 +150,18 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
 ## Change log
 
+- **2026-11-15 (FM9, set J):** Jon's FM 9.0 reference book, checked
+  against the Word document it was made from (98% of that text is now
+  found, up from 95%; the tags line up with its styles). Chapters there
+  keep their first page under object type 0x02, which master- and
+  reference-page frames share. The reading-order walk now takes 0x02
+  segments, stops a flow at a segment that ends in 0b, drops non-main
+  one-segment 0x02 flows, and ranks building-block reference pages last.
+  This changes 181 of 498 sample files (first pages back, generated
+  TOCs instead of reference pages, set I's first section back); against
+  the PDFs, more text is found and less unknown text added. Set D still
+  matches its MIF.
+
 - **2026-11-15 (FM8 structured, set I):** First structured sample, an
   FM8 API reference with its PDF. Line records whose prefix has bit 0x80
   set (all versions) are now read; they were dropped, which lost table
