@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from fm2md import catalog, fm4, fmtext
+from fm2md import catalog, fm4, fmtext, metadata
 from fm2md.model import Document, Paragraph, Placeholder, Run, Table, TableCell
 from fm2md.signature import NotFrameMakerError, parse_signature
 
@@ -188,6 +188,7 @@ def decode(data: bytes, source: str = "<data>", version: str = "", variables: di
         elif item.text.strip():
             doc.blocks.append(paragraph(item))
     doc.images = fmtext.embedded_images(data)
+    doc.metadata = metadata.document_info(data)
     if tables:
         log.info("%s: %d tables converted", source, tables)
     if unplaced:

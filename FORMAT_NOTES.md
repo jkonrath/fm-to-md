@@ -349,6 +349,34 @@ Checked on set B (10.0) and set C (7.0).
   shared file's definition. The match is by text because the link from an
   anchor to its variable is not decoded.
 
+## Document properties
+
+Two structures hold File > File Info and the document dates.
+
+- **XMP packet.** Every FM 7 to 12 sample (498 files) has one
+  `<?xpacket begin ... <?xpacket end='w'?>` packet, padded with spaces,
+  in the tail of the file. It is the same packet MIF writes as hex in
+  `<DocFileInfo>` (checked on set L and set M). FM 7 to 9 write
+  `<x:xapmeta>` with the dates as `xap:CreateDate`, `xap:ModifyDate` and
+  `xap:MetadataDate` attributes; FM 10 and 12 write `<x:xmpmeta>` with
+  `xmp:` elements (same namespace URI, `http://ns.adobe.com/xap/1.0/`).
+  `pdf:CreatorTool` is always there. Once File Info is filled in, a Dublin
+  Core description follows: `dc:title` (rdf:Alt), `dc:creator` (rdf:Seq),
+  `dc:description` (Subject, rdf:Alt), `dc:rights` (Copyright, rdf:Alt).
+  13 samples (FM 8 and 9) have Author; one has Title, Subject and Copyright
+  too. Keywords would be `pdf:Keywords`; no sample has them.
+- **Key/value record** (MIF's `<PDFDocInfo>`). Near the start of the
+  file, 249 to 257 bytes in on the samples that have one:
+  `00 00 00 00 <count> (<len> <key> <len> <value>)... 00`, with compact
+  integer lengths and the keys as File Info names them (`Author`, `Title`,
+  `Subject`, `Copyright`, and custom keys). Values were UTF-8 in FM 8 and 9;
+  FM 7 is read as FrameRoman (not seen filled). When File Info is empty
+  the count is 0. It agreed with the XMP packet on all 13 samples. The
+  same shape occurs elsewhere (a TOC file has element names in it 666
+  bytes in), so only a record in the first 600 bytes counts.
+- The dates change on every save, so a .fm file and a MIF saved from it
+  at another time differ there (set L, set M).
+
 ## Embedded images
 
 `=TIFF\n#%v <4-byte big-endian length> <data>\n=EndInset` (also `=PNG`;

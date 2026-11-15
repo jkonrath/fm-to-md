@@ -74,6 +74,8 @@ class Document:
     tag_notes: dict[str, str] = field(default_factory=dict)
     # Embedded images as (file extension, bytes). Their place in the text isn't decoded yet.
     images: list[tuple[str, bytes]] = field(default_factory=list)
+    # Document properties (File > File Info) and dates, for front matter; empty fields left out.
+    metadata: dict[str, str] = field(default_factory=dict)
 
     def paragraphs(self) -> list[Paragraph]:
         """Every paragraph, including those inside table cells."""

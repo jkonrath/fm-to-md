@@ -69,6 +69,21 @@ may write the imported formats out as a stylesheet (for example `.css`)
 next to the Markdown.
 `--images` writes embedded TIFF and PNG images to `<name>-images/`.
 
+Each Markdown file starts with YAML front matter from the document's
+properties: `title`, `author`, `subject`, `keywords` and `copyright` from
+File > File Info, any custom File Info fields (names lowercased, spaces as
+`_`), and the `created` and `modified` dates. Empty fields are left out.
+FrameMaker 4 files have none. `--no-metadata` leaves the front matter out.
+
+```yaml
+---
+title: "Installation Guide"
+author: "A. Writer"
+created: 2013-05-17T12:09:56.0Z
+modified: 2013-05-17T17:48:06.0Z
+---
+```
+
 For a book, `convert` writes one `.md` per chapter plus `index.md` linking
 them in order. Generated files (table of contents, index, lists) are skipped.
 

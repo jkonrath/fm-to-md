@@ -48,6 +48,12 @@ How a file moves through `fm2md`, and why it is split this way.
   records, else `font-XX`; records guesses in `Document.tag_notes`, leaves
   out reference-page mapping tables, builds `Table` blocks,
   and reads shared variable files (`read_variables`). Rejects MIF, books and versions before 7.
+- `fm2md/metadata.py`: document properties for YAML front matter.
+  `document_info` merges the File Info key/value record near the start of
+  the file (`info_record`, which also carries custom fields) with the XMP
+  packet (Dublin Core fields and the creation and modification dates);
+  `front_matter` writes the YAML. `reader.decode` stores the result in
+  `Document.metadata`, and `MarkdownRenderer.front_matter` writes it first.
 - `fm2md/imports.py`: `--importFormats` / `--variables`. Parses the key
   letters (`parse_spec`), and `run` reads the files in order and returns
   what the reader uses (variables so far), logging the letters it skips.
@@ -60,7 +66,7 @@ How a file moves through `fm2md`, and why it is split this way.
   logged once each.
 - `fm2md/markdown.py`: `MarkdownRenderer` (plain Markdown; conditional text as
   HTML comments through the `condition_*` hooks). Flavors subclass it
-  and override hooks (`escape`, `inline`, `heading`, `code_block`,
+  and override hooks (`escape`, `inline`, `heading`, `code_block`, `front_matter`,
   `placeholder`); register them in `FLAVORS` so `--flavor` picks them up.
   Consecutive code paragraphs become one fenced block; consecutive list
   paragraphs of the same kind become one list.

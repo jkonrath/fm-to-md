@@ -80,6 +80,8 @@ def cmd_convert(args: argparse.Namespace) -> int:
     for src in _inputs(src_path):
         try:
             doc = read_document(src, variables)
+            if args.no_metadata:
+                doc.metadata = {}
         except (NotFrameMakerError, UnsupportedFileError, NotImplementedYetError, OSError) as e:
             log.error("%s", e)
             status = FAILED
@@ -181,6 +183,11 @@ def build_parser() -> argparse.ArgumentParser:
         dest="imports",
         metavar="FILE.fm",
         help="same as --importFormats v=FILE.fm",
+    )
+    c.add_argument(
+        "--no-metadata",
+        action="store_true",
+        help="leave out the YAML front matter (title, author, dates and other File Info fields)",
     )
     c.add_argument("--images", action="store_true", help="save embedded images next to each Markdown file")
     c.add_argument("--flavor", choices=sorted(FLAVORS), default="plain", help="Markdown flavor (default: plain)")

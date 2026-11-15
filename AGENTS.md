@@ -12,6 +12,8 @@ and tables as pipe tables (most at their place in the text, the rest at the
 end of the file). `--importFormats` (DZBatcher's key letters) imports
 definitions from other files; only variables (`v`, also `--variables`)
 change the output so far. `--images` saves embedded images.
+Each Markdown file starts with YAML front matter from File Info and the
+document dates (`fm2md/metadata.py`; `--no-metadata` turns it off).
 Paragraph tags are **exact** for FM 7 and 9 to 12 (`fm2md/catalog.py`;
 FM7 checked against MIF on Jon's controlled FM 7.2 set, FM 9 to 12 against
 the PDFs; about 98% of FM 9 to 12 paragraphs, the rest keep a font guess).
@@ -166,6 +168,19 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-15 (document properties as YAML front matter):** Jon asked for
+  the document's metadata. Every FM 7 to 12 file holds an XMP packet (the
+  dates always, Dublin Core fields once File Info is filled in), and FM 8
+  and 9 files with File Info also have a key/value record near the start
+  (MIF's PDFDocInfo), which can hold custom fields. `fm2md/metadata.py`
+  reads both, the record winning, and the renderer writes `title`,
+  `author`, `subject`, `keywords`, `copyright`, custom fields, `created`
+  and `modified` as YAML front matter, leaving out empty fields.
+  `--no-metadata` turns it off. Over the 498 samples: 485 get only the
+  dates, 12 the author too, 1 title, author, subject and copyright; the
+  record and the packet never disagree. Synthetic tests in
+  `tests/test_metadata.py`.
 
 - **2026-11-15 (FM7 lines with footnote references and flag 0x80):** From
   Jon's FM 7.2 outputs (set L). k04 lost all its body text after the title
