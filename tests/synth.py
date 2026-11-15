@@ -46,9 +46,9 @@ def segment(seq: int, *lines: bytes, obj_type: int = 0x11, frame: int = 0x0D, li
     return out + b"".join(lines) + b"\x00" * 100
 
 
-def segment7(seq: int, *lines: bytes, frame: int = 0x0D) -> bytes:
-    """An FM7 text segment: object type 0x03, then the same segment header."""
-    out = b"\x00\x00\x0f\x3b\x00\x03" + b"\x00" * 8
+def segment7(seq: int, *lines: bytes, frame: int = 0x0D, obj_type: int = 0x03) -> bytes:
+    """An FM7 text segment: object type 0x03 (0x01 for some first frames), then the same segment header."""
+    out = b"\x00\x00\x0f\x3b\x00" + bytes([obj_type]) + b"\x00" * 8
     out += b"\x00" + bytes([0, 0, frame, seq]) + b"\x01\x00\x00\x00\x00"
     return out + b"".join(lines) + b"\x00" * 100
 

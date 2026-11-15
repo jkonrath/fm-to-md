@@ -21,6 +21,7 @@ only: never paste document text or other content from a sample here.
 | G | one book (52 documents) of a product manual, no PDF | 8.0H |
 | E | 3 more books (two product guides and release notes) with their PDFs, the shared chapters, and the 9.0H templates | documents: mostly 10.0, the templates 9.0H, a few 7.0H |
 | F | one fiction anthology (a book of 56 documents: stories, story covers, front and back matter) with its PDF | 7.0H |
+| H | about 30 books of developer guides and API references, with XHTML output (an older text version) for some books; no PDF or MIF; several use conditional text | 7.0H |
 | D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
@@ -346,6 +347,8 @@ decoded, so a stale copy can't be refreshed from the source file yet.
   numbering string and other properties. Each tab stop is a measurement,
   a type byte, a leader flag, a leader character and a length-prefixed
   string. `fm2md/fmtext.py` (`paragraph_formats`) parses this far.
+  Counts of 39 and 45 tab stops occur (set H); a count byte of 0x80 or
+  more is taken as not a count.
 - The font field is missing from some records, and the common block reads
   the same with or without it, so the presence flag is somewhere not yet
   found. The parser tries both readings and keeps the one that ends in a
@@ -535,6 +538,21 @@ Checked against set C. The structures are the FM10 ones with these changes:
   inline, cross-reference text after the cross-reference marker, and the
   inset's first paragraph merged into the paragraph that holds the inset
   (the inset uses the enclosing paragraph's formatting).
+- **Object type 0x01** holds a chapter's first text frame in some set H
+  files (frame 601, segment 1, in documents with conditional text); it is
+  main flow like 0x03. Before this was known those chapters lost their
+  first page.
+- **A second inline font escape, `1b 01 90 XX 1b`**, appears in set H
+  files. Here XX is the font index itself, with no 0xc4 offset; the line
+  headers that start in the same font carry the same index. Other escape
+  kinds in those files (`01 10`, `01 30`, `02 30`, `02 60`, `03 b0`,
+  `04 40`, `04 60`) are not decoded and are dropped.
+- **Conditional text (set H).** The condition names are in the file
+  (four in one book). Conditional runs use font indexes
+  of their own, and font records there carry what looks like a condition
+  byte (`06 w a 00 00 00 00 01 00 <03|05> ...`, hypothesis). Show/hide
+  state is not decoded, so both variants of a conditional pair are output
+  side by side, run together.
 - Text is FrameRoman (decoded as mac_roman): curly quotes decode correctly.
 
 ## Differences between versions
@@ -544,7 +562,7 @@ Checked against set C. The structures are the FM10 ones with these changes:
 | 12.0 | `40 01` | UTF-8 | sample A; exact paragraph tags |
 | 10.0 | `40 01` | UTF-8 | sets B and E; reading order tested; exact paragraph tags |
 | 9.0H | `40 00` | UTF-8 | sets B and E (templates); exact paragraph tags |
-| 7.0H | `00 00` | FrameRoman | sets B, C and D; exact paragraph tags and character formats (sets C and D) |
+| 7.0H | `00 00` | FrameRoman | sets B, C, D, F and H; exact paragraph tags and character formats (sets C and D) |
 | 8.0H | `40 00` | UTF-8 | set G; text and tables; tags guessed (see Next steps); font escape `1b 03 e0 XX 1b` |
 | 6, 11 | not seen | | |
 
@@ -570,7 +588,12 @@ Checked against set C. The structures are the FM10 ones with these changes:
 5. **Anchor number to object.** Set D shows the table ID in a table anchor;
    frames, markers and variables still need checking. Solving it places
    the remaining tables and the images.
-6. Conditional text: no sample yet.
+6. Conditional text (set H): find which condition each run belongs to
+   and which conditions are shown, so hidden variants can be dropped.
+   Also in set H: the tail skip rule in format numbering ("fits") misreads
+   some skips as 18, so some tags shift (for example a Head1 read as
+   Body); trying "lands" first for FM7 fixed some files and broke more
+   (XHTML tag agreement fell from 425 to 373 paragraphs), so it stays.
 7. Remaining reading-order gaps: missed segment headers, duplicates.
 8. Straddled cells are written as empty cells; nested structure in cells
    (lists) is flattened to `<br>`-separated lines.

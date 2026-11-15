@@ -150,6 +150,20 @@ class FM7Tests(unittest.TestCase):
         paras = fmtext.paragraphs(self.sample7())
         self.assertEqual([p.text for p in paras], ["First line continues.", "Body text"])
 
+    def test_first_frame_with_object_type_01_is_main_flow(self):
+        data = document(
+            b"\x00" * 64,
+            segment7(1, line(b"Chapter opening\n", para=1, font=0x08, prefix=PREFIX7), obj_type=0x01),
+            segment7(2, line(b"Next page\n", para=2, font=0x08, prefix=PREFIX7)),
+            header=HEADER7,
+        )
+        self.assertEqual([p.text for p in fmtext.paragraphs(data)], ["Chapter opening", "Next page"])
+
+    def test_format_with_many_tab_stops(self):
+        tabs = b"".join(bytes([0x10 + k, 0x00, 0x01, 0x00, 0x00]) for k in range(45))
+        rec = b"\x00\x00\x06\x06\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00" + bytes([0x2D, 45]) + tabs + b"\x06Normal" + b"\x00" * 30
+        self.assertEqual([(f.name, f.font) for f in fmtext.paragraph_formats(HEADER7 + rec)], [("Normal", 0x2D)])
+
     def test_continuation_lines_without_a_header(self):
         # When nothing changes from the line before, an FM7 continuation line
         # has no header at all: the record follows the previous line directly.

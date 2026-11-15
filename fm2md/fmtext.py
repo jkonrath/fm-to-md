@@ -34,11 +34,12 @@ PARA_END = 0x40
 OBJ_BODY = 0x11  # object type before main-flow segments
 OBJ_CELL = 0x12  # object type before table cells and other small flows
 OBJ_TEXT7 = 0x03  # FM7: one object type before body segments and table cells alike
+OBJ_TEXT7_FIRST = 0x01  # FM7: a chapter's first text frame (seen with conditional text)
 
 # Object record: 4-byte unique ID (high byte 0), a 0 byte, then the object type.
 _OBJ_TYPES = rb"\x02\x06\x07\x08\x0e\x11\x12\x1b"
 _OBJ_RE = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([" + _OBJ_TYPES + rb"])", re.S)
-_OBJ_RE7 = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([\x03" + _OBJ_TYPES + rb"])", re.S)
+_OBJ_RE7 = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([\x01\x03" + _OBJ_TYPES + rb"])", re.S)
 _INT = rb"(?:[\x80-\xbf].|[\x00-\x7f])"
 # Table cell segment header: 05 10|14 <table> <n> 00 [<row> <column>]
 _CELL_END_RE = re.compile(rb"\x05[\x10\x14](" + _INT + rb")" + _INT + rb"\x00(" + _INT + rb")(.)$", re.S)
@@ -330,7 +331,7 @@ class Segment:
 
     @property
     def is_main_flow(self) -> bool:
-        return self.seq is not None and self.table is None and (self.obj_type in (OBJ_BODY, OBJ_TEXT7) or self.seq > 1)
+        return self.seq is not None and self.table is None and (self.obj_type in (OBJ_BODY, OBJ_TEXT7, OBJ_TEXT7_FIRST) or self.seq > 1)
 
 
 def segments(data: bytes) -> list[Segment]:
@@ -467,6 +468,9 @@ def decode_runs(
                     flush()
                     if len(payload) == 3:
                         font = payload[2]
+                elif b == 0x1B and len(payload) == 3 and payload[:2] == b"\x01\x90":  # FM7, some files
+                    flush()
+                    font = payload[2]
                 elif b == 0x1B and len(payload) == 3 and payload[:2] == b"\x00\x09" and payload[2] >= FM7_FONT_ESCAPE:
                     flush()
                     font = payload[2] - FM7_FONT_ESCAPE
@@ -894,7 +898,7 @@ def _parse_format(data: bytes, i: int, has_font: bool) -> tuple[int | None, str,
         return None
     ntabs = data[i]
     i += 1
-    if ntabs > 32:
+    if ntabs >= 0x80:  # 39 and 45 tab stops seen; a larger byte is not a count
         return None
     for _ in range(ntabs):
         j = read_measure(data, i)
