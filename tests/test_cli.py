@@ -64,6 +64,17 @@ class CliTests(unittest.TestCase):
         self.assertIn("1 embedded image saved in a-images/", text)
         self.assertEqual((out / "a-images" / "image-1.png").read_bytes(), b"\x89PNGdata")
 
+    def test_convert_writes_front_matter_unless_told_not_to(self):
+        from tests.test_metadata import doc_bytes, info_record, xmp
+
+        p = self.dir / "m.fm"
+        p.write_bytes(doc_bytes(info_record(("Title", "T")), xmp()))
+        with self.assertLogs("fm2md", "INFO"):
+            self.assertEqual(main(["convert", str(p), "-o", str(self.dir / "a")]), OK)
+            self.assertEqual(main(["convert", str(p), "-o", str(self.dir / "b"), "--no-metadata"]), OK)
+        self.assertTrue((self.dir / "a" / "m.md").read_text().startswith('---\ntitle: "T"\n'))
+        self.assertEqual((self.dir / "b" / "m.md").read_text(), "Some text\n")
+
     def test_tags_shows_how_tags_were_found(self):
         p = self.dir / "a.fm"
         p.write_bytes(sample())

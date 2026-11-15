@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 
+from fm2md import metadata
 from fm2md.config import StyleMap
 from fm2md.model import Document, Paragraph, Placeholder, Run, Table, TableCell
 
@@ -74,6 +75,10 @@ class MarkdownRenderer:
             return f"<!-- fm2md: {block.detail} -->"
         detail = f": {block.detail}" if block.detail else ""
         return f"<!-- fm2md: {block.kind} not converted{detail} -->"
+
+    def front_matter(self, info: dict[str, str]) -> str:
+        """YAML front matter for the document's properties, or "" when there are none."""
+        return metadata.front_matter(info)
 
     def heading(self, level: int, text: str) -> str:
         return "#" * level + " " + text
@@ -216,7 +221,8 @@ class MarkdownRenderer:
                     continue
                 out.append(self.escape_line_start(text))
         flush_code()
-        return "\n\n".join(out) + "\n" if out else ""
+        body = "\n\n".join(out) + "\n" if out else ""
+        return self.front_matter(doc.metadata) + body
 
 
 FLAVORS: dict[str, type[MarkdownRenderer]] = {"plain": MarkdownRenderer}
