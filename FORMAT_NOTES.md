@@ -19,6 +19,7 @@ only: never paste document text or other content from a sample here.
 | B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
 | C | controlled reference: one small document made by Jon, with its PDF | 7.0H (saved by FM 7.0) |
 | E | 3 more books (two product guides and release notes) with their PDFs, the shared chapters, and the 9.0H templates | documents: mostly 10.0, the templates 9.0H, a few 7.0H |
+| F | one fiction anthology (a book of 56 documents: stories, story covers, front and back matter) with its PDF | 7.0H |
 | D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
@@ -326,7 +327,11 @@ decoded, so a stale copy can't be refreshed from the source file yet.
 ## Paragraph and character formats
 
 - Format records share a common block:
-  `06 05|06|09 <b> 00 00 00 00 00|01 00 00 0x 00 00 00 00`.
+  `06 <weight> <angle> 00 <b4> <b5> 00 00|01 00 00 0x 00 00 00 00`.
+  Weights besides 05, 06 and 09 occur (0a and 0c in display faces), and
+  bytes 4 and 5 are not always zero (header and footer formats in set F).
+  Missing any record shifts every later format ID, so the match is kept
+  loose.
 - A **paragraph format record** continues with: the default font index
   (compact integer; sometimes absent, see below), a tab-stop count, the tab
   stops, then the length-prefixed format name, the next-paragraph tag,
@@ -424,6 +429,10 @@ decoded, so a stale copy can't be refreshed from the source file yet.
   the font guess.
 
 ## Catalog and overrides
+
+Set F (FM7) shows the same split: every paragraph in its 56 files points at
+an in-use record, and each tag a story uses appears twice, once with a
+font index and once without.
 
 FrameMaker stores the catalog in the document; it does not rebuild it on
 open. Every format record, paragraph or character, is one of two kinds:
@@ -524,16 +533,21 @@ Checked against set C. The structures are the FM10 ones with these changes:
 
 ## Next steps
 
-1. **Font index to font record for FM 9 and later**, so character runs
+1. **FM7 font list in set F.** Italic runs that the PDF shows in an
+   italic face use font indexes past the end of the list the reader finds
+   (for example 26, 31, 35), so they come out plain. The list there has
+   two-byte family values (`80 39`) and leads starting `00 00`, which the
+   FM7 lead pattern rejects, and the catalog sits between in-use records.
+2. **Font index to font record for FM 9 and later**, so character runs
    get names. The list is found (see "Font records"); the indexes in use
    go past it. A one-change pair saved by FM 10 (one word given a named
    character format, another made bold by hand) would settle it.
-2. **What an override changed.** Diff an in-use record against the
+3. **What an override changed.** Diff an in-use record against the
    catalog record of the same name; needs the property layout of a record.
-3. **Anchor number to object.** Set D shows the table ID in a table anchor;
+4. **Anchor number to object.** Set D shows the table ID in a table anchor;
    frames, markers and variables still need checking. Solving it places
    the remaining tables and the images.
-4. Conditional text: no sample yet.
-5. Remaining reading-order gaps: missed segment headers, duplicates.
-6. Straddled cells are written as empty cells; nested structure in cells
+5. Conditional text: no sample yet.
+6. Remaining reading-order gaps: missed segment headers, duplicates.
+7. Straddled cells are written as empty cells; nested structure in cells
    (lists) is flattened to `<br>`-separated lines.
