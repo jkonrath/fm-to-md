@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 _PREFIX = {7: (0x00, 0x00), 8: (0x40, 0x00), 9: (0x40, 0x00), 10: (0x40, 0x01), 11: (0x40, 0x01), 12: (0x40, 0x01)}
 _P2_EXTRA = 0x10
 _P2_EXTRA8 = 0x80  # seen in FM8 files (structured ones most), mostly on lines over 127 bytes
-_FLAGS_HI = b"\x00\x02\x20\x22\x40\x42"
+_FLAGS_HI = b"\x00\x02\x10\x12\x20\x22\x40\x42"
 
 PARA_START = 0x20
 PARA_END = 0x40
@@ -307,7 +307,7 @@ def iter_lines(data: bytes):
         continuation = not gap and prev_open and not flags & 0x20
         if strict and (
             (not continuation and (not k or not gap[-k]))
-            or flags & 0x80 or _CONTROL_RE.search(_ESCAPE_RE.sub(b"", raw))
+            or _CONTROL_RE.search(_ESCAPE_RE.sub(b"", raw))
             or not _plausible_start(gap[: len(gap) - k])
         ):
             continue

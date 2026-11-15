@@ -167,6 +167,16 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
 
 ## Change log
 
+- **2026-11-15 (FM7 lines with footnote references and flag 0x80):** From
+  Jon's FM 7.2 outputs (set L). k04 lost all its body text after the title
+  because lines holding a footnote reference have flags-hi `10`, which the
+  reader didn't accept; k08 lost the paragraph after a run-in head because
+  its line has flag bit 0x80, which the FM7/8 strict check rejected. Both
+  are accepted now (`_FLAGS_HI`, `iter_lines`), with a synthetic test. Over
+  the 498 older samples this recovers text in 26 files (mostly table cells
+  and conditional text in set H) and loses none. Footnote text itself is
+  still not output.
+
 - **2026-11-15 (conditional text as HTML comments, sets L and M):** Jon
   asked for conditional text to be kept and marked, not dropped. The
   converter now reads the condition catalog and the condition number in

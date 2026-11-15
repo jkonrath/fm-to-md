@@ -155,6 +155,8 @@ Text is stored **one laid-out line at a time**. Each line record is:
   files, each by adding text (some table rows gain their cells), and set
   D still matches its MIF.
 - `flags-hi` is usually `02`; `00`, `20`, `22`, `40` and `42` also occur.
+  FM7 also has `10` (and so `12`) on lines that hold a footnote reference
+  (set L, k04).
 - `flags` bit 0x20 = first line of a paragraph; bit 0x40 = last line (the
   text then ends in `0a`). Table-cell lines end in `0b`. Other bits are
   unknown.
@@ -554,11 +556,13 @@ Checked against set C. The structures are the FM10 ones with these changes:
 - **Line record prefix is `00 00`**, so `00 00 <flags-hi> <flags> <len>`
   also matches zero padding, and a false match there can swallow the real
   line that follows. For FM7/8 a candidate counts only when (a) a line
-  header with a non-zero mask sits right before it, (b) the flags byte has
-  no 0x80 bit, and (c) the bytes before the header are empty (the line
+  header with a non-zero mask sits right before it, and (b) the bytes
+  before the header are empty (the line
   follows the previous line directly), end in a segment header, or end in
   a table-cell header. The search must not consume bytes, so rejected
-  candidates can't hide real ones.
+  candidates can't hide real ones. An earlier rule also rejected flags
+  with the 0x80 bit, but real FM7 lines have it (the paragraph after a
+  run-in head, set L k08), so it was dropped.
 - **A continuation line can have no header at all.** When nothing changes
   from the line before (same paragraph, font and measures), the record
   follows the previous line directly with no mask byte. Such a line is

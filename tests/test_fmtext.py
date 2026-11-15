@@ -56,6 +56,14 @@ class LineTests(unittest.TestCase):
         data = document(segment(1, line(b"x\n", para=1, font=2).replace(b"\x40\x01\x02", b"\x40\x11\x00")))
         self.assertEqual([ln.raw for ln, _ in fmtext.iter_lines(data)], [b"x\n"])
 
+    def test_fm7_line_with_footnote_byte_and_flag_0x80(self):
+        # FM7 lines holding a footnote reference have byte 0x10 after the 00 00
+        # prefix; a line after a run-in head carries flag 0x80. Both are text.
+        foot = line(b"Has a note.\n", para=2, font=3, prefix=PREFIX7).replace(b"\x00\x00\x00\x60", b"\x00\x00\x10\x60")
+        runin = line(b"After the head.\n", para=3, font=3, prefix=PREFIX7).replace(b"\x00\x00\x00\x60", b"\x00\x00\x00\xe0")
+        data = document(segment7(1, line(b"Title\n", para=1, font=3, prefix=PREFIX7), foot, runin), header=HEADER7)
+        self.assertEqual([ln.raw for ln, _ in fmtext.iter_lines(data)], [b"Title\n", b"Has a note.\n", b"After the head.\n"])
+
     def test_prefix_follows_the_file_not_the_signature(self):
         # Signature says 10.0, lines use the 9.0 prefix (seen in files saved by mixed versions).
         data = document(segment(1, line(b"old prefix\n", para=1, font=2, prefix=b"\x40\x00")))
