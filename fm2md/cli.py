@@ -9,9 +9,10 @@ from pathlib import Path
 
 from fm2md import __version__
 from fm2md.book import read_book, resolve
-from fm2md import imports
+from fm2md import fern, imports
 from fm2md.config import ConfigError, load_style_map
 from fm2md.markdown import FLAVORS
+from fm2md.model import Placeholder
 from fm2md.reader import NotImplementedYetError, UnsupportedFileError, read_document
 from fm2md.signature import NotFrameMakerError, read_signature
 
@@ -21,30 +22,49 @@ log = logging.getLogger("fm2md")
 OK, FAILED, USAGE = 0, 1, 2
 
 
-def _inputs(path: Path) -> list[Path]:
-    """Expand an input path into the .fm files to process, in book order.
+def _book_tree(path: Path, seen: frozenset[Path] = frozenset()) -> list[Path | tuple[Path, list]]:
+    """A book's chapters in book order; a book inside the book is (its path, its own tree).
 
-    Generated book components (TOC, index, lists) are skipped: Markdown
-    output gets its own index instead.
+    Generated components (TOC, index, lists) are skipped: the output gets
+    its own index or navigation instead.
     """
-    sig = read_signature(path)
-    if sig.kind == "book":
-        files = []
-        for comp in read_book(path):
-            if comp.is_generated:
-                log.debug("skipping generated component %s (%s)", comp.path, comp.generated)
+    seen = seen | {path.resolve()}
+    tree: list[Path | tuple[Path, list]] = []
+    for comp in read_book(path):
+        if comp.is_generated:
+            log.debug("skipping generated component %s (%s)", comp.path, comp.generated)
+            continue
+        sub = resolve(path, comp)
+        if sub.suffix.lower() == ".book" and sub.exists() and read_signature(sub).kind == "book":
+            if sub.resolve() in seen:
+                log.warning("%s includes itself; skipped", sub)
                 continue
-            files.append(resolve(path, comp))
-        return files
+            tree.append((sub, _book_tree(sub, seen)))
+        else:
+            tree.append(sub)
+    return tree
+
+
+def _flatten(tree: list) -> list[Path]:
+    out: list[Path] = []
+    for item in tree:
+        out.extend(_flatten(item[1]) if isinstance(item, tuple) else [item])
+    return out
+
+
+def _inputs(path: Path) -> list[Path]:
+    """Expand an input path into the .fm files to process, in book order."""
+    if read_signature(path).kind == "book":
+        return _flatten(_book_tree(path))
     return [path]
 
 
-def _md_name(src: Path, used: set[str]) -> str:
+def _md_name(src: Path, used: set[str], ext: str = ".md") -> str:
     """Output file name for a chapter; book chapters from different folders may share a stem."""
-    name = src.stem + ".md"
+    name = src.stem + ext
     n = 2
     while name in used:
-        name = f"{src.stem}-{n}.md"
+        name = f"{src.stem}-{n}{ext}"
         n += 1
     used.add(name)
     return name
@@ -59,13 +79,44 @@ def write_index(out_dir: Path, title: str, chapters: list[tuple[str, str]]) -> P
     return dest
 
 
+def _convert_one(src: Path, args: argparse.Namespace, renderer, variables, dest_dir: Path, used: set[str], ext: str):
+    """Convert one .fm file; returns (Document, output path), or None when it failed."""
+    try:
+        doc = read_document(src, variables)
+        if args.no_metadata:
+            doc.metadata = {}
+    except (NotFrameMakerError, UnsupportedFileError, NotImplementedYetError, OSError) as e:
+        log.error("%s", e)
+        return None
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / _md_name(src, used, ext)
+    text = renderer.render(doc)
+    if args.images and doc.images:
+        image_dir = dest_dir / (dest.stem + "-images")
+        image_dir.mkdir(exist_ok=True)
+        for n, (ext_, blob) in enumerate(doc.images, 1):
+            (image_dir / f"image-{n}.{ext_}").write_bytes(blob)
+        count = len(doc.images)
+        note = (
+            f"{count} embedded image{'' if count == 1 else 's'} saved in {image_dir.name}/; "
+            "their place in the text is not decoded yet"
+        )
+        text += "\n" + renderer.placeholder(Placeholder("note", note)) + "\n"
+    dest.write_text(text, encoding="utf-8")
+    log.info("wrote %s", dest)
+    return doc, dest
+
+
 def cmd_convert(args: argparse.Namespace) -> int:
     try:
         styles = load_style_map(args.config)
     except (ConfigError, OSError) as e:
         log.error("config: %s", e)
         return USAGE
-    renderer = FLAVORS[args.flavor](styles)
+    if args.fern and args.flavor not in ("plain", "mdx"):
+        log.error("--fern writes MDX; it can't be combined with --flavor %s", args.flavor)
+        return USAGE
+    renderer = FLAVORS["mdx" if args.fern else args.flavor](styles)
     try:
         variables = imports.run(args.imports or []).variables
     except (NotFrameMakerError, OSError) as e:
@@ -74,34 +125,45 @@ def cmd_convert(args: argparse.Namespace) -> int:
     out_dir = Path(args.output)
     src_path = Path(args.input)
     is_book = read_signature(src_path).kind == "book"
+    tree: list = _book_tree(src_path) if is_book else [src_path]
     status = OK
     used: set[str] = set()
+
+    if args.fern:
+        pages_dir = out_dir / fern.PAGES_DIR
+
+        def walk(items: list) -> list:
+            nonlocal status
+            nav: list = []
+            for item in items:
+                if isinstance(item, tuple):
+                    nav.append(fern.Section(item[0].stem, walk(item[1])))
+                    continue
+                done = _convert_one(item, args, renderer, variables, pages_dir, used, ".mdx")
+                if done is None:
+                    status = FAILED
+                    continue
+                doc, dest = done
+                title = fern.page_title(doc, styles, item.stem)
+                nav.append(fern.Page(title, f"{fern.PAGES_DIR}/{dest.name}"))
+            return nav
+
+        nav = walk(tree)
+        if nav:
+            if is_book:
+                nav = [fern.Section(src_path.stem, nav)]
+            dest = out_dir / "docs.yml"
+            dest.write_text(fern.docs_yml(src_path.stem, nav), encoding="utf-8")
+            log.info("wrote %s", dest)
+        return status
+
     chapters: list[tuple[str, str]] = []
-    for src in _inputs(src_path):
-        try:
-            doc = read_document(src, variables)
-            if args.no_metadata:
-                doc.metadata = {}
-        except (NotFrameMakerError, UnsupportedFileError, NotImplementedYetError, OSError) as e:
-            log.error("%s", e)
+    for src in _flatten(tree):
+        done = _convert_one(src, args, renderer, variables, out_dir, used, ".md")
+        if done is None:
             status = FAILED
             continue
-        out_dir.mkdir(parents=True, exist_ok=True)
-        fname = _md_name(src, used)
-        dest = out_dir / fname
-        text = renderer.render(doc)
-        if args.images and doc.images:
-            image_dir = out_dir / (dest.stem + "-images")
-            image_dir.mkdir(exist_ok=True)
-            for n, (ext, blob) in enumerate(doc.images, 1):
-                (image_dir / f"image-{n}.{ext}").write_bytes(blob)
-            text += (
-                f"\n<!-- fm2md: {len(doc.images)} embedded image{'' if len(doc.images) == 1 else 's'} saved in {image_dir.name}/; "
-                "their place in the text is not decoded yet -->\n"
-            )
-        dest.write_text(text, encoding="utf-8")
-        chapters.append((src.stem, fname))
-        log.info("wrote %s", dest)
+        chapters.append((src.stem, done[1].name))
     if is_book and chapters:
         log.info("wrote %s", write_index(out_dir, src_path.stem, chapters))
     return status
@@ -191,6 +253,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c.add_argument("--images", action="store_true", help="save embedded images next to each Markdown file")
     c.add_argument("--flavor", choices=sorted(FLAVORS), default="plain", help="Markdown flavor (default: plain)")
+    c.add_argument(
+        "--fern",
+        action="store_true",
+        help="write a Fern Docs project: pages/*.mdx and a docs.yml whose navigation follows the book",
+    )
     c.set_defaults(func=cmd_convert)
 
     t = sub.add_parser("tags", help="list paragraph and character tags used in a file or book")

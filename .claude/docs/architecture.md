@@ -70,6 +70,13 @@ How a file moves through `fm2md`, and why it is split this way.
   `placeholder`); register them in `FLAVORS` so `--flavor` picks them up.
   Consecutive code paragraphs become one fenced block; consecutive list
   paragraphs of the same kind become one list.
+- `fm2md/markdown.py` also has `MdxRenderer` (flavor `mdx`), which keeps
+  the Markdown but writes comments as `{/* */}`, escapes braces and
+  self-closes `<br />` so the output compiles as MDX.
+- `fm2md/fern.py`: `Page`/`Section` navigation entries, `page_title`, and
+  `docs_yml`, which writes Fern's `docs.yml`. `cli.cmd_convert --fern` walks
+  the book tree (`_book_tree`), converting into `pages/` and building the
+  navigation as it goes.
 - `fm2md/book.py`: binary `.book` → ordered `Component` list (path plus
   generated type, if any). Paths come from FrameMaker's `<c>`/`<u>` form
   and are resolved relative to the book's folder.

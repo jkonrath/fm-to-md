@@ -11,7 +11,9 @@ for FM 7 to 12 documents and books: main-flow text in reading order (about
 and tables as pipe tables (most at their place in the text, the rest at the
 end of the file). `--importFormats` (DZBatcher's key letters) imports
 definitions from other files; only variables (`v`, also `--variables`)
-change the output so far. `--images` saves embedded images.
+change the output so far. `--images` saves embedded images. `--fern`
+writes a Fern Docs project (`.mdx` pages and a `docs.yml` navigation that
+follows the book; `fm2md/fern.py`).
 Each Markdown file starts with YAML front matter from File Info and the
 document dates (`fm2md/metadata.py`; `--no-metadata` turns it off).
 FM 14 (FrameMaker 2017) text and tables are read; its paragraph tags are
@@ -40,7 +42,8 @@ A converter from Adobe FrameMaker documents (`fm`) to Markdown (`md`).
   exports are not used; MIF input is detected and rejected with a message.
 - **Output flavor:** plain Markdown, one `.md` per `.fm`. For a book, also a
   simple index linking the chapters in order. Keep the
-  renderer easy to extend with other flavors later.
+  renderer easy to extend with other flavors. Second flavor: MDX
+  (`--flavor mdx`), used by `--fern` for Fern Docs projects.
 - **Proof-of-concept scope:** body text in order, paragraph tags, character
   tags (bold, italic, code-like), headings. Tables, anchored frames and
   images, footnotes, conditional text and markers are out of scope: skip
@@ -107,7 +110,16 @@ supplying the tag → Markdown mapping. Details and rationale:
 - **Books:** `fm2md/book.py` reads the component list in book order.
   `convert` skips generated components (TOC, index, lists), converts the
   rest one `.md` per `.fm` (deduplicating file names), keeps going when one
-  chapter fails, and writes `index.md` linking the chapters in order.
+  chapter fails, and writes `index.md` linking the chapters in order. A
+  book listed inside a book is expanded in place (`cli._book_tree`; flat
+  for `index.md`, a nested section for `--fern`).
+- **Fern output:** `convert --fern` renders with `MdxRenderer` (the `mdx`
+  flavor: JSX comments `{/* */}` instead of HTML comments, braces escaped,
+  `<br />`, `import`/`export` at a paragraph start neutralised), writes
+  `pages/*.mdx`, and `fm2md/fern.py` writes `docs.yml` (one section per
+  book, pages in book order, page title from the first `h1`). No
+  `index.md`. Any new raw HTML or comment in the renderer needs an MDX
+  form in `MdxRenderer` too.
   `info` on a book lists its components.
 - **Mapping rules:** `fm2md/config.py`. Paragraph kinds: `h1`..`h6`, `p`,
   `ul`, `ol`, `code`, `quote`, `skip`. Character kinds: `bold`, `italic`,
@@ -171,6 +183,16 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-15 (--fern, Fern Docs output):** Jon asked for an option that
+  turns a book into a Fern Docs project. `--fern` writes each chapter as
+  `pages/<name>.mdx` through a new `mdx` flavor and a `docs.yml` whose
+  navigation follows the book (books inside books become nested sections;
+  they were not expanded before, now also flattened into `index.md`).
+  MDX rejects HTML comments, so conditional text and placeholders become
+  `{/* */}` comments. Checked by compiling every page from Jon's sample
+  books and single files with `@mdx-js/mdx` 3.1 (969 pages, none fail)
+  and parsing each `docs.yml` as YAML. Tests in `tests/test_fern.py`.
 
 - **2026-11-15 (FrameMaker 14, set N):** Jon's first FM 14 files (three
   chapters with PDFs). Each chapter's first page was missing: FM 14 writes
