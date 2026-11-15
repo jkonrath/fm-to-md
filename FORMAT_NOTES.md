@@ -18,6 +18,7 @@ only: never paste document text or other content from a sample here.
 | A | one document, no PDF | 12.0 |
 | B | 11 books (114 documents) with a PDF for each book, plus build scripts | documents: 97 × 10.0, 13 × 9.0H, 4 × 7.0H; books: 10 × 10.0, 1 × 9.0H |
 | C | controlled reference: one small document made by Jon, with its PDF | 7.0H (saved by FM 7.0) |
+| J | one book (12 documents) of a scripting-language reference, with the Word document the book was made from (not FrameMaker output; no PDF) | 9.0H |
 | I | one structured (XML-based) book: an API reference built from Doxygen XML (10 documents), with the book's PDF, plus the EDD, read/write rules and templates | 8.0H |
 | G | one book (52 documents) of a product manual, no PDF | 8.0H |
 | E | 3 more books (two product guides and release notes) with their PDFs, the shared chapters, and the 9.0H templates | documents: mostly 10.0, the templates 9.0H, a few 7.0H |
@@ -241,6 +242,21 @@ Paragraphs are not stored in reading order, but they are stored in
 - A file with a single short flow can have a text frame with another object
   type; when no segment passes the main-flow test, any segment with a
   sequence number is used.
+- **Object type 0x02 can hold a chapter's first text frame** (FM 9 and
+  12, set J and others; seq 1, with the rest of the flow under 0x11). The
+  same type holds master- and reference-page frames: running headers,
+  footers, TOC and index specifications. Those are one-segment flows
+  numbered 1, and the walk tells them apart in three ways:
+  - a segment whose last line ends in `0b` (end of flow) is not followed
+    by another one, so a header can't take the body's place at seq 1;
+  - a one-segment 0x02 flow is kept only when it is the main flow;
+  - a one-segment flow holding building blocks (`<$`) is ranked below
+    the others, as it is a reference page.
+  Before this, about 180 of 498 sample files lost their first page (the
+  body started at seq 2) or showed a reference page instead of a
+  generated TOC. Against the PDFs (sets B, E, F, I): 6,300 more characters
+  found, 1,200 fewer not in the PDF, adjacent paragraphs in order 88.0%
+  instead of 87.7%. The same rule fixes set I's missing first section.
 
 Results with `tools/fmflow.py eval` against PDF text, set B, 10.0 files
 (9 books):
@@ -570,7 +586,7 @@ Checked against set C. The structures are the FM10 ones with these changes:
 | --- | --- | --- | --- |
 | 12.0 | `40 01` | UTF-8 | sample A; exact paragraph tags |
 | 10.0 | `40 01` | UTF-8 | sets B and E; reading order tested; exact paragraph tags |
-| 9.0H | `40 00` | UTF-8 | sets B and E (templates); exact paragraph tags |
+| 9.0H | `40 00` | UTF-8 | sets B, E (templates) and J; exact paragraph tags |
 | 7.0H | `00 00` | FrameRoman | sets B, C, D, F and H; exact paragraph tags and character formats (sets C and D) |
 | 8.0H | `40 00` | UTF-8 | sets G and I; text and tables; tags guessed (see Next steps); font escape `1b 03 e0 XX 1b` |
 | 6, 11 | not seen | | |
@@ -586,10 +602,9 @@ Checked against set C. The structures are the FM10 ones with these changes:
    `<id>` is a two-byte compact integer (`c0 e1` ... `c0 e0`), in the same
    form as FM7 anchors; they are dropped from the text, and elements are
    not decoded. Inline fonts use FM7's `1b 00 09 XX 1b` in this set.
-   Open: the reading-order walk starts the main flow at a one-line
-   reference-page frame numbered 1 instead of the first page, so the first
-   chapter section of the long document is missing; sorting flow starts by
-   text size fixed it but changed 90 other files, so it was not kept.
+   The long document's first section was missing because a one-line
+   reference-page frame took the place of the first page; the end-of-flow
+   rule (Reading order) fixed it.
    Prefixes from the EDD or autonumbers (`#define`) are not in the text.
    The PDF is tagged, and its role map names the paragraph tags in use,
    but the page content is marked as spans, so it can't check tags

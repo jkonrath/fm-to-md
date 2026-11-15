@@ -36,6 +36,7 @@ OBJ_BODY = 0x11  # object type before main-flow segments
 OBJ_CELL = 0x12  # object type before table cells and other small flows
 OBJ_TEXT7 = 0x03  # FM7: one object type before body segments and table cells alike
 OBJ_TEXT7_FIRST = 0x01  # FM7: a chapter's first text frame (seen with conditional text)
+OBJ_FIRST = 0x02  # FM9: a chapter's first text frame, in some files
 
 # Object record: 4-byte unique ID (high byte 0), a 0 byte, then the object type.
 _OBJ_TYPES = rb"\x02\x06\x07\x08\x0e\x11\x12\x1b"
@@ -332,7 +333,7 @@ class Segment:
 
     @property
     def is_main_flow(self) -> bool:
-        return self.seq is not None and self.table is None and (self.obj_type in (OBJ_BODY, OBJ_TEXT7, OBJ_TEXT7_FIRST) or self.seq > 1)
+        return self.seq is not None and self.table is None and (self.obj_type in (OBJ_BODY, OBJ_TEXT7, OBJ_TEXT7_FIRST, OBJ_FIRST) or self.seq > 1)
 
 
 def segments(data: bytes) -> list[Segment]:
@@ -412,6 +413,10 @@ def flow_chains(segs: list[Segment]) -> list[list[Segment]]:
 
     used: set[int] = set()
 
+    def ends_flow(s: Segment) -> bool:
+        # A flow's last line ends in 0b: nothing follows it (headers, footers, one-page flows).
+        return bool(s.lines) and _ESCAPE_RE.sub(b"", s.lines[-1].raw).endswith(b"\x0b")
+
     def pick(cur: Segment) -> Segment | None:
         # Look a few numbers ahead to tolerate segments whose header wasn't
         # recognised: first within the same frame, then at the start of another.
@@ -439,10 +444,18 @@ def flow_chains(segs: list[Segment]) -> list[list[Segment]]:
         while cur is not None:
             used.add(id(cur))
             chain.append(cur)
-            cur = pick(cur)
+            cur = None if ends_flow(cur) else pick(cur)
         chains.append(chain)
-    chains.sort(key=lambda chain: sum(len(line.raw) for s in chain for line in s.lines), reverse=True)
-    return chains
+    def rank(chain: list[Segment]) -> tuple[bool, int]:
+        # A one-segment flow of building blocks (<$pagenum>...) is a reference page
+        # (TOC or index specification), whatever its size.
+        size = sum(len(line.raw) for s in chain for line in s.lines)
+        return len(chain) == 1 and any(b"<$" in line.raw for line in chain[0].lines), -size
+
+    chains.sort(key=rank)
+    # Object type 0x02 also holds master- and reference-page text frames, each a
+    # one-segment flow numbered 1: keep those only when they are the main flow.
+    return chains[:1] + [c for c in chains[1:] if not all(s.obj_type == OBJ_FIRST and s.seq == 1 for s in c)]
 
 
 # ----- inline text ---------------------------------------------------------
