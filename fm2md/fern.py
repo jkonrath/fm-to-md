@@ -1,11 +1,10 @@
 """Fern Docs output: the docs.yml navigation for a converted book.
 
-``convert --fern`` writes each chapter as ``pages/<name>.mdx`` (through the
-``mdx`` flavor) and a ``docs.yml`` whose navigation follows the book: one
-section named after the book, its chapters as pages in book order, and a
-book included in the book as a nested section. The output folder is then a
-Fern ``fern/`` folder, apart from ``fern.config.json``, which ``fern init``
-writes. Navigation syntax:
+``convert --fern`` writes a ``fern/`` folder in the output folder: each
+chapter as ``pages/<name>.mdx`` (through the ``mdx`` flavor), a
+``docs.yml`` whose navigation follows the book (one section named after the
+book, its chapters as pages in book order, and a book included in the book
+as a nested section), and a placeholder ``fern.config.json``. Navigation syntax:
 https://buildwithfern.com/learn/docs/configuration/navigation
 """
 
@@ -17,7 +16,14 @@ from fm2md.config import StyleMap
 from fm2md.model import Document, Paragraph
 
 SCHEMA = "https://schema.buildwithfern.dev/docs-yml.json"
+FERN_DIR = "fern"
 PAGES_DIR = "pages"
+# Fern's project config, with placeholders for the user to fill in (Jon's text, 2026-11-16).
+CONFIG_JSON = """{
+  "organization": "your-org-here",
+  "version": "5.216.0"
+}
+"""
 
 
 @dataclass
@@ -74,8 +80,10 @@ def docs_yml(title: str, navigation: list[Page | Section]) -> str:
     """A minimal docs.yml: the site title and the navigation."""
     lines = [
         f"# yaml-language-server: $schema={SCHEMA}",
-        "# Written by fm2md. Add an instances entry (the docs URL) before",
-        "# publishing; see https://buildwithfern.com/learn/docs",
+        "# Written by fm2md. Before publishing, uncomment instances and set the",
+        "# url; see https://buildwithfern.com/learn/docs",
+        "# instances:",
+        "#   - url: https://your-fern-instance.docs.buildwithfern.com",
         f"title: {_quote(title)}",
         "navigation:",
     ]
