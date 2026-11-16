@@ -115,9 +115,11 @@ supplying the tag → Markdown mapping. Details and rationale:
   for `index.md`, a nested section for `--fern`).
 - **Fern output:** `convert --fern` renders with `MdxRenderer` (the `mdx`
   flavor: JSX comments `{/* */}` instead of HTML comments, braces escaped,
-  `<br />`, `import`/`export` at a paragraph start neutralised), writes
-  `pages/*.mdx`, and `fm2md/fern.py` writes `docs.yml` (one section per
-  book, pages in book order, page title from the first `h1`). No
+  `<br />`, `import`/`export` at a paragraph start neutralised) into
+  `OUTPUT/fern/pages/*.mdx`, and `fm2md/fern.py` writes `fern/docs.yml`
+  (a commented-out `instances:` placeholder at the top, then one section per
+  book, pages in book order, page title from the first `h1`) and
+  `fern/fern.config.json` (fixed placeholder text Jon gave). No
   `index.md`. Any new raw HTML or comment in the renderer needs an MDX
   form in `MdxRenderer` too.
   `info` on a book lists its components.
@@ -183,6 +185,12 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-16 (--fern layout):** Jon's follow-up: `--fern` now writes into
+  a `fern/` folder in the output folder (`pages/` and `docs.yml` side by
+  side), puts a commented-out `instances:` / `url:` placeholder at the top
+  of `docs.yml`, and writes `fern.config.json` with a placeholder
+  organization and Fern CLI version 5.216.0.
 
 - **2026-11-15 (--fern, Fern Docs output):** Jon asked for an option that
   turns a book into a Fern Docs project. `--fern` writes each chapter as

@@ -74,7 +74,7 @@ How a file moves through `fm2md`, and why it is split this way.
   the Markdown but writes comments as `{/* */}`, escapes braces and
   self-closes `<br />` so the output compiles as MDX.
 - `fm2md/fern.py`: `Page`/`Section` navigation entries, `page_title`, and
-  `docs_yml`, which writes Fern's `docs.yml`. `cli.cmd_convert --fern` walks
+  `docs_yml`, which writes Fern's `docs.yml`, and `CONFIG_JSON` for `fern.config.json`; both go in `OUTPUT/fern/`. `cli.cmd_convert --fern` walks
   the book tree (`_book_tree`), converting into `pages/` and building the
   navigation as it goes.
 - `fm2md/book.py`: binary `.book` → ordered `Component` list (path plus

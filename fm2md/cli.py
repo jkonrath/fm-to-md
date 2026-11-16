@@ -130,7 +130,8 @@ def cmd_convert(args: argparse.Namespace) -> int:
     used: set[str] = set()
 
     if args.fern:
-        pages_dir = out_dir / fern.PAGES_DIR
+        fern_dir = out_dir / fern.FERN_DIR
+        pages_dir = fern_dir / fern.PAGES_DIR
 
         def walk(items: list) -> list:
             nonlocal status
@@ -152,9 +153,10 @@ def cmd_convert(args: argparse.Namespace) -> int:
         if nav:
             if is_book:
                 nav = [fern.Section(src_path.stem, nav)]
-            dest = out_dir / "docs.yml"
-            dest.write_text(fern.docs_yml(src_path.stem, nav), encoding="utf-8")
-            log.info("wrote %s", dest)
+            for name, text in (("docs.yml", fern.docs_yml(src_path.stem, nav)), ("fern.config.json", fern.CONFIG_JSON)):
+                dest = fern_dir / name
+                dest.write_text(text, encoding="utf-8")
+                log.info("wrote %s", dest)
         return status
 
     chapters: list[tuple[str, str]] = []
@@ -256,7 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument(
         "--fern",
         action="store_true",
-        help="write a Fern Docs project: pages/*.mdx and a docs.yml whose navigation follows the book",
+        help="write a Fern Docs project in OUTPUT/fern/: pages/*.mdx, a docs.yml whose navigation follows the book, and fern.config.json",
     )
     c.set_defaults(func=cmd_convert)
 

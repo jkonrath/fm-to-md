@@ -70,7 +70,7 @@ class DocsYmlTests(unittest.TestCase):
             )
         ]
         self.assertEqual(
-            fern.docs_yml("Guide", nav).split("\n", 3)[3],
+            fern.docs_yml("Guide", nav).split("\n", 5)[5],
             'title: "Guide"\n'
             "navigation:\n"
             '  - section: "Guide"\n'
@@ -106,10 +106,17 @@ class CliFernTests(unittest.TestCase):
         out = d / "out"
         with self.assertLogs("fm2md", "INFO"):
             self.assertEqual(main(["convert", str(d / "guide.book"), "-o", str(out), "--fern"]), OK)
-        self.assertTrue((out / "pages" / "one.mdx").exists())
-        self.assertTrue((out / "pages" / "two.mdx").exists())
-        self.assertFalse((out / "index.md").exists())
-        yml = (out / "docs.yml").read_text()
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["fern"])
+        fd = out / "fern"
+        self.assertTrue((fd / "pages" / "one.mdx").exists())
+        self.assertTrue((fd / "pages" / "two.mdx").exists())
+        self.assertFalse((fd / "index.md").exists())
+        self.assertEqual(
+            (fd / "fern.config.json").read_text(),
+            '{\n  "organization": "your-org-here",\n  "version": "5.216.0"\n}\n',
+        )
+        yml = (fd / "docs.yml").read_text()
+        self.assertIn("\n# instances:\n#   - url: https://your-fern-instance.docs.buildwithfern.com\ntitle:", yml)
         self.assertIn(
             'navigation:\n  - section: "guide"\n    contents:\n'
             '      - page: "one"\n        path: pages/one.mdx\n'

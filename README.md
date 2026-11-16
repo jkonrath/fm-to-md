@@ -32,7 +32,7 @@ python3 -m fm2md info manual.book                 # chapters in book order
 python3 -m fm2md convert manual.book -o out/ --importFormats vars.fm    # import definitions from another file
 python3 -m fm2md convert manual.book -o out/ --importFormats=v=vars.fm  # variables only (same as --variables vars.fm)
 python3 -m fm2md convert chapter1.fm -o out/ --images             # also save embedded images
-python3 -m fm2md convert manual.book -o fern/ --fern              # a Fern Docs project (MDX pages + docs.yml)
+python3 -m fm2md convert manual.book -o out/ --fern               # a Fern Docs project in out/fern/
 ```
 
 `--importFormats [LETTERS=]FILE.fm` imports definitions from another
@@ -71,8 +71,10 @@ next to the Markdown.
 `--images` writes embedded TIFF and PNG images to `<name>-images/`.
 
 `--fern` writes a [Fern Docs](https://buildwithfern.com/learn/docs) project
-instead of plain Markdown: each chapter becomes `pages/<name>.mdx`, and
-`docs.yml` holds the left-nav navigation in book order. The book is one
+instead of plain Markdown, in a `fern/` folder inside the output folder:
+each chapter becomes `fern/pages/<name>.mdx`, `fern/docs.yml` holds the
+left-nav navigation in book order, and `fern/fern.config.json` names a
+placeholder organization (`your-org-here`) and Fern CLI version. The book is one
 section; a book inside the book becomes a nested section. A page's title is
 its first paragraph mapped to `h1` (see Style mapping), else the File Info
 title, else the file name. Pages with the same title in one section get a
@@ -80,9 +82,9 @@ title, else the file name. Pages with the same title in one section get a
 text, placeholders) are written as `{/* ... */}` instead of HTML comments,
 `{` and `}` in text are escaped, table cell breaks are `<br />`, and a
 paragraph that starts with the word "import" or "export" gets a character
-reference so MDX doesn't read it as code. `index.md` is not written. Use the
-output folder as Fern's `fern/` folder: add `fern.config.json` (`fern init`
-writes one) and an `instances` entry in `docs.yml` before publishing.
+reference so MDX doesn't read it as code. `index.md` is not written. Before publishing, set your
+organization in `fern.config.json` and uncomment the `instances:` entry at
+the top of `docs.yml`, with your docs URL.
 `--flavor mdx` gives the same MDX pages without the Fern project around them.
 
 Each Markdown file starts with YAML front matter from the document's
