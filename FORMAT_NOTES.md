@@ -29,6 +29,7 @@ only: never paste document text or other content from a sample here.
 | M | one short document with the MIF and an RTF export (Mif2Go) saved from it; uses conditional text (one condition shown, one hidden) | 8.0H (MIF from FM 8.0p277) |
 | N | three chapters of a medical-topic manual (FrameMaker 2017), each with its PDF | 14.0 |
 | O | FrameMaker course exercises: a book of 20 exercise files with its PDF, and a German book (environment topics, 9 documents, one PDF, a text export), a Word import with its PDF and an HTML export | 7.0H |
+| P | the same 11 test files (k01 to k11) opened in FM 10 and saved as Document 10.0, each with a PDF (the `.mif` in the set is the 7.0 input, not a 10.0 save) | 10.0 (saved by FM 10) |
 | D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
@@ -199,7 +200,10 @@ Special bytes inside text:
 | `0a` | end of paragraph |
 | `0b` | end of cell / end of flow |
 | `11` | probably a non-breaking (hard) space; runs of them indent code lines |
-| `08` | tab (also `09`) |
+| `08` | tab (set P: MIF `Tab`; FM 7.2 and FM 10 alike) |
+| `09` | forced line break (MIF `HardReturn`, set L and P k09); written as a Markdown hard break. It was read as a tab before. |
+| `04` | discretionary hyphen (MIF `DiscHyphen`, k09); dropped |
+| `06` | hyphen where FrameMaker broke a word at a line end (1,140 such lines in the samples, all at the line end); dropped. MIF `SoftHyphen` in mid-line (k09) is stored the same way and the PDF shows a hyphen there, so it comes out missing |
 | `0d` | probably a soft hyphen or optional break; dropped |
 | `1b <kind> <1–2 bytes> 1b` | inline escape (5 or 4 bytes in all) |
 | `1c <kind> <1–2 bytes> 1c` | inline anchor or object reference |
@@ -219,6 +223,12 @@ set B text lines:
 
 Longer runs between two `1c` bytes are payload bytes, not escapes.
 
+**The anchor code is the file's own (set P).** Every anchor in a file uses
+one code: `1c <k> <b1> <b2> 1c` with `k` 1 to 4 and the high nibble of
+`b1` varying (`02 c0` in most FM 10 files, `02 b0`, `04 90`, `02 70`,
+`01 a0` in the k files; `03 e0`, `01 90` in FM 7.2). `(b1 & 0x0f) << 8 | b2`
+is the anchored object's ID. Font escapes vary the same way.
+
 ## Reading order
 
 Paragraphs are not stored in reading order, but they are stored in
@@ -237,6 +247,18 @@ Paragraphs are not stored in reading order, but they are stored in
   as headings.
 - `<frame>` is shared by the segments on one page (probably the text frame);
   `<seq>` numbers the segments of the main flow 1, 2, 3, … in reading order.
+- **The text-frame record's class number is the file's own (set P).** The
+  record before a segment header is `<4-byte ID> 00 <class> <int> 00 00
+  00 00 00`. In most small FM 10 files every text frame (master pages
+  included) has class 02, but k03 (which also holds an imported image)
+  has 03, and larger files use 0x11, 0x09, 0x12 and others. So the class
+  most text frames share is taken as the text-frame class, and those
+  segments are treated like 0x02 ones (main flow, but a one-segment flow
+  numbered 1 is kept only when it is the largest). Before this, k03's
+  one-page body (class 03) was dropped and the output was empty; across
+  the older samples it also brings back the text of the variable files
+  in sets B and E (files holding only variable tables and a note) and a licence page, and
+  drops master-page headers that covers printed (20 files change).
 - **`<seq>` wraps: after 127 comes 1 again.** A long chapter reuses the
   numbers several times, so sorting by `seq` interleaves its parts. The
   converter walks the numbers instead and uses `<frame>` to choose between
@@ -336,6 +358,22 @@ Checked on set B (10.0) and set C (7.0).
   of the segment. Because IDs repeat, a hit counts only if the ID belongs
   to one table, is a table's first row, or a second row of the same table
   is named too. This places 129 of 164 non-reference tables in set B.
+- **Table records and anchors (FM 9+, set P).** Each table has a record
+  `<class> <table ID> <first row> <last row> 02 <columns> 00 00 00 00 00 00`
+  (class a number of the file's own: 04, 05, 0x15, 0x21 seen). It counts
+  when exactly one row group's chain starts and ends with those rows
+  (1,920 of 1,986 tables in the samples). An anchor whose ID is a table ID
+  is where the table sits: k05's two tables, which no segment header
+  names, are anchored `1c 02 b0 08 1c` and `1c 02 b0 09 1c`. IDs are not
+  one space for all objects, though: in an FM 8 file a cross-reference
+  anchor has ID 512 and so does a table. So the converter uses an anchor
+  only in FM 9 and later, only when it stands alone (cross-references and
+  variables are anchored at both ends with consecutive IDs), and never
+  against a segment header that names the table elsewhere. Checked on the
+  older FM 9+ samples: of anchors that a segment header also places, 324
+  agree and 2 disagree. 73 more tables (284 to 211 placement notes) are
+  now placed, after the paragraph that holds the anchor. FM 7 files are
+  left as they were: variable anchors there share IDs with tables.
 - **Tables no segment names** (35 in set B, 18 of them in one
   release-notes file) are written at the end of the document after a
   comment, so their content is kept. FrameMaker's own reference-page
@@ -363,6 +401,17 @@ Checked on set B (10.0) and set C (7.0).
   document's definition of exactly one user variable is replaced by the
   shared file's definition. The match is by text because the link from an
   anchor to its variable is not decoded.
+
+## Footnotes
+
+Set L and set P (k04), FM 7.2 and FM 10 alike: a footnote's text is a small
+segment with header `01 10 <frame> <anchor ID> 00 <n> 00` (`n` counts the
+footnotes from 0) instead of a segment header, and its lines have flags
+`65`. The reference in the text is an anchor with the same ID. The
+converter reads these segments (keeping them out of the main flow), puts a
+Markdown footnote reference `[^n]` at the anchor and the text at the end of
+the file. Before this the footnote lines weren't read at all. Footnotes in
+table cells aren't attached yet.
 
 ## Document properties
 
@@ -757,7 +806,7 @@ same (`<MakerFile 4.0K>`), but the binary layout is a different family:
 | --- | --- | --- | --- |
 | 14.0 | `40 01`, some lines `40 00` | UTF-8 | set N (FrameMaker 2017); text and tables; paragraph tags guessed (see Next steps) |
 | 12.0 | `40 01` | UTF-8 | sample A; exact paragraph tags |
-| 10.0 | `40 01` | UTF-8 | sets B and E; reading order tested; exact paragraph tags |
+| 10.0 | `40 01`, some lines `40 00` | UTF-8 | sets B, E and P; reading order tested; exact paragraph tags; k09 in set P has its last lines in the `40 00` form, one holding a `04` (discretionary hyphen), which the strict check for that form rejected along with every line after it |
 | 9.0H | `40 00` | UTF-8 | sets B, E (templates) and J; exact paragraph tags |
 | 7.0H | `00 00` | FrameRoman | sets B, C, D, F and H; exact paragraph tags and character formats (sets C and D) |
 | 8.0H | `40 00` | UTF-8 | sets G, I and M; text and tables; exact paragraph tags when checked (set M against its MIF), else guessed; font escape `1b 03 e0 XX 1b` |
@@ -806,14 +855,32 @@ same (`<MakerFile 4.0K>`), but the binary layout is a different family:
    two-byte family values (`80 39`) and leads starting `00 00`, which the
    FM7 lead pattern rejects, and the catalog sits between in-use records.
 6. **Font index to font record for FM 9 and later**, so character runs
-   get names. The list is found (see "Font records"); the indexes in use
-   go past it. A one-change pair saved by FM 10 (one word given a named
-   character format, another made bold by hand) would settle it.
+   get names. Set P's k02 is the one-change file this needed, and it
+   shows most of the rule but not all of it. Font records there are
+   `00 <family> <variant> [81] 00 06 <weight> <angle> 00 00 <superscript>
+   <underline?> 01 00 00 01 00 00 00 <name length> <name> <size in pt>`
+   (81 on fonts that came from in-use formats, none on the reference-page
+   ones; 0x0c = 12 pt). They come after the paragraph formats in index
+   order, starting at 3, but **indexes no font uses are left out**: k01
+   and k02 have no records for 5 and 6, k06, k08 and k10 none for 5. With
+   that, k02's runs line up (18 Emphasis, 19 italic, 20 bold italic, 23
+   Courier, 24 Emphasis plus bold, 25 superscript) and k01's condition
+   fonts carry condition numbers 1 and 2 (18 ShowMe, 19 HideMe). What is
+   missing is a way to tell which indexes are left out from the file
+   alone: the paragraph formats name some indexes (3, 4, 6, 7, 8, 10, 12,
+   14, 17 in the k files) and the text names others, but indexes that
+   neither uses can still have records (k02 has 9, 11, 13, 15 and 16).
+   In the larger samples the record run the k files show isn't found
+   where expected, so nothing is changed yet. Conditions in FM 9+ wait
+   on the same numbering.
 7. **What an override changed.** Diff an in-use record against the
    catalog record of the same name; needs the property layout of a record.
-8. **Anchor number to object.** Set D shows the table ID in a table anchor;
-   frames, markers and variables still need checking. Solving it places
-   the remaining tables and the images.
+8. **Anchor number to object.** FM 9+ tables now use table records (see
+   Tables); footnotes use their own header. Still open: FM 7 and 8 table
+   anchors (IDs shared with variables and cross-references), and anchored
+   frames and images. k03's frame holds a graphic text line (`00 09 <len>
+   <text>` among the frame's objects), not a text frame, so it is part of
+   "text in graphics".
 9. Conditional text: hidden text is now dropped (see "Conditional
    text"). Still open: the condition catalog and which condition a shown
    run carries, which a "show all" option would need. Also in set H: the tail skip rule in format numbering ("fits") misreads

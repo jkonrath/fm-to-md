@@ -4,8 +4,9 @@ What the converter doesn't do yet, and what it passes into the Markdown
 without converting. Keep this file current: when you fix an item, remove
 it (or narrow it); when you find a new gap, add it. See AGENTS.md.
 
-Sample names in "Seen in" (sets A to O, k01 to k11) refer to Jon's sample
-list, which is kept outside the repo. k01 to k11 are the FM 7.2 test files.
+Sample names in "Seen in" (sets A to P, k01 to k11) refer to Jon's sample
+list, which is kept outside the repo. k01 to k11 are the test files Jon
+saved in FM 7.2 (set L) and FM 10 (set P).
 
 ## What doesn't work yet
 
@@ -13,17 +14,16 @@ Content that is dropped, misplaced or guessed.
 
 | Area | Versions | What happens now | Seen in |
 |---|---|---|---|
-| Anchored frames | all | Skipped, including any text inside them. Images can be saved with `--images` but aren't placed. | k03 |
-| Text in graphics (callouts) | all | Text lines drawn inside a graphic aren't read. | set O |
-| Footnotes | all | The footnote text isn't output. The body text around the reference is kept. | k04 |
-| Table placement | 7.2, some 8 to 12 | A table whose anchor can't be matched goes at the end of the file, after a comment. FM 7.2 anchors use another form (`1c 03 e0 XX`). | k05 |
-| Forced line break | 7 | Comes out as a tab, not a line break. | k09 |
-| Soft hyphen | 7 | Dropped, though the PDF shows it at a line end. | k09 |
+| Anchored frames | all | Skipped. Images can be saved with `--images` but aren't placed. | k03 |
+| Text in graphics (callouts) | all | Text lines drawn inside a graphic aren't read, including the text line in k03's anchored frame. | set O, k03 |
+| Footnotes in table cells | all | Table footnotes aren't attached; their text is dropped. Footnotes in body text are output as Markdown footnotes. | none yet |
+| Table placement | 7, 8, some 9 to 12 | A table whose anchor can't be matched goes at the end of the file, after a comment. FM 9+ tables are placed from table records and anchors; FM 7 and 8 anchors share IDs with variables and cross-references, so they aren't used (FM 7.2 k05 still puts its tables last). | k05 (7.2), 211 notes in older samples |
+| Soft hyphen in mid-line | 7, 10 | Dropped, though the PDF shows a hyphen. Byte `06` is almost always a word broken at a line end, where dropping it is right. | k09 |
 | Symbol-font characters | all | Written as the FrameRoman character for the same code, for example an arrow in Symbol comes out as "Æ". The font isn't used to pick the character. | set O |
 | Markers | all | Index entries and hypertext links aren't output. Only the text around them is kept. | k07 |
 | Autonumbers | all | Prefixes such as "Chapter 1", "Step 3", "Figure 2:" or "Table 1:" aren't in the stored text, so they're lost. Ordered lists are renumbered by Markdown. | sets I, N |
 | Run-in heads | all | Written as a separate paragraph, not joined to the paragraph after it. | k08 |
-| Character format names | 8 and later | Runs are named `font-XX` by font index, not by format name. The FM 8+ link from font index to character format isn't decoded. | sets A, B, E, N |
+| Character format names | 8 and later | Runs are named `font-XX` by font index, not by format name. FM 10's font records are found and their order mostly worked out (FORMAT_NOTES "Next steps" 6), but which indexes are left out of the list can't be told yet. | sets A, B, E, N, k02 (10) |
 | Italics in set F | 7 | Some italic runs come out plain: their font indexes are past the end of the font list the reader finds. | set F |
 | Paragraph tags | 8 (large files) | Guessed from fonts in files with more than 128 formats. | set G |
 | Paragraph tags | 9 to 12 | About 2% of paragraphs, mostly on covers, keep a font guess. | sets A, B, E |
@@ -32,7 +32,7 @@ Content that is dropped, misplaced or guessed.
 | Reference pages in the output | 7 to 14 | Index and TOC set-up flows from the reference pages can appear after the main text. | set N, 25 older samples |
 | Generated TOC with authored text | all | A book's TOC file is skipped as generated, even when it holds real intro text. | set O |
 | Conditional text, FM7 | 7 | Named correctly, but hidden text goes at the end of the file, not back in place. | k01 |
-| Conditional text, FM 9+ | 9 and later | Condition numbers aren't read. Shown conditional text isn't marked, and hidden text is marked `condition` with no name. | none yet |
+| Conditional text, FM 9+ | 9 and later | Condition numbers aren't read. Shown conditional text isn't marked, and hidden text is marked `condition` with no name. The condition numbers are in the font records, so this waits on the font numbering. | k01 (10) |
 | Conditional text, two conditions | 7, 8 | Text tagged with two conditions at once gets only one name. | none yet |
 | Conditional text, FM8 | 8 | Shown text is marked only when its condition can be told apart. | set M |
 | Structured (XML) documents | 8 and later | Elements aren't decoded. Element boundaries are dropped, and EDD prefixes aren't in the text. | set I |
@@ -63,6 +63,8 @@ converter logs a warning. The last column shows where a workaround could go.
 | FM 8 and later character runs | Plain text, unless `font-XX` is mapped in the config. | Config `[character]` |
 | Properties Markdown can't express | Plain text: underline, size, font family, color, superscript, subscript and strikethrough. | Inline HTML (`<u>`, `<sup>`) or the stylesheet idea from `--importFormats` |
 | Tabs | Literal tab characters in the text. In table cells they collapse to one space. | `fmtext.py` (`_MAP`) |
+| Forced line breaks | A Markdown hard break (backslash at the line end). In headings, list items and table cells, a space. | `markdown.py` (`line_break`) |
+| Footnotes | GFM footnotes: `[^1]` at the reference, the text at the end of the file. Several paragraphs in one footnote are joined with `<br>`. | `markdown.py` (`footnote`) |
 | Hard space | An ordinary space, so the line can break there. | `_MAP`: write `&nbsp;` or U+00A0 |
 | Typographic characters | Unicode as FrameRoman or UTF-8 gives it: curly quotes, dashes, symbols and accents. | Only if ASCII output is wanted |
 | Conditional text | HTML comments around the text, which Markdown viewers hide. Hidden text sits inside a comment. With `--fern`, MDX `{/* */}` comments instead. | `markdown.py` (`condition_*` hooks) |
@@ -71,6 +73,6 @@ converter logs a warning. The last column shows where a workaround could go.
 | Table heading rows | The first heading row becomes the header. A table with none gets an empty header row, since pipe tables need one. | `markdown.py` (`table`) |
 | Straddled cells | The covered cells are written empty, since pipe tables have no spans. | HTML tables |
 | Several paragraphs in one cell | Joined with `<br>`. Lists in a cell lose their bullets. | `markdown.py` (`cell`) |
-| Unplaced tables | Written at the end of the file, after a comment. | Fixed by decoding anchors |
+| Unplaced tables | Written at the end of the file, after a comment. | FM 7 and 8 table anchors |
 | Images | Saved in `<name>-images/` with `--images`. A comment gives the count, and nothing is placed in the text. | Fixed by decoding anchors |
 | Books | One `.md` per chapter plus `index.md`. Generated files (TOC, index, lists) are skipped. | `cli.py`, `book.py` |
