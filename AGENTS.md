@@ -170,6 +170,10 @@ same commit or pull request as the change itself:
    short: the date, what changed, and why. Newest entries go first.
 3. **Remove what is no longer true.** Delete or rewrite outdated statements
    rather than leaving them alongside the new ones.
+4. **Update [TODO.md](TODO.md).** It lists what doesn't work yet and what
+   passes into the Markdown unconverted. When you fix an item, remove it or
+   narrow it; when you find a new gap or pass-through, add it. Do this in
+   the same commit or pull request as the change.
 
 If a change needs more explanation than fits comfortably here (a design
 rationale, a format mapping table, a tricky edge case, research notes on the
@@ -185,6 +189,11 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-16 (TODO.md):** Jon asked for the gaps-and-pass-through list
+  to live in the repo. `TODO.md` at the root has both tables (what doesn't
+  work yet; what is passed through unconverted), brought up to date with
+  PRs 17 to 22. Agents must keep it current (rule 4 above).
 
 - **2026-11-16 (--fern layout):** Jon's follow-up: `--fern` now writes into
   a `fern/` folder in the output folder (`pages/` and `docs.yml` side by
