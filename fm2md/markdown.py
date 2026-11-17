@@ -83,6 +83,17 @@ class MarkdownRenderer:
         """YAML front matter for the document's properties, or "" when there are none."""
         return metadata.front_matter(info)
 
+    def footnote_ref(self, number: int) -> str:
+        return f"[^{number}]"
+
+    def footnote(self, number: int, text: str) -> str:
+        """A footnote's text, at the end of the document (GFM footnote syntax)."""
+        return f"[^{number}]: {text}"
+
+    def line_break(self) -> str:
+        """A forced line break inside a paragraph (CommonMark's backslash form)."""
+        return "\\\n"
+
     def heading(self, level: int, text: str) -> str:
         return "#" * level + " " + text
 
@@ -132,6 +143,10 @@ class MarkdownRenderer:
         k = 0
         while k < len(runs):
             r = runs[k]
+            if r.note is not None:
+                out.append(self.footnote_ref(r.note))
+                k += 1
+                continue
             if r.condition is None:
                 out.append(self.inline(self.styles.character_kind(r.char_tag), r.text))
                 k += 1
@@ -206,7 +221,7 @@ class MarkdownRenderer:
                     ol_counter = 0
                 ol_counter += 1
                 bullet = "-" if kind == "ul" else f"{ol_counter}."
-                text = self.runs(block.runs)
+                text = _one_line(self.runs(block.runs))
                 if list_kind == kind and out:
                     out[-1] += f"\n{bullet} {text}"  # same list, no blank line
                 else:
@@ -216,16 +231,26 @@ class MarkdownRenderer:
             list_kind = None
             text = self.runs(block.runs)
             if kind.startswith("h") and kind[1:].isdigit():
-                out.append(self.heading(int(kind[1:]), text))
+                out.append(self.heading(int(kind[1:]), _one_line(text)))
             elif kind == "quote":
-                out.append("> " + text)
+                out.append("> " + _one_line(text))
             else:
                 if not text.strip():
                     continue
-                out.append(self.escape_line_start(text))
+                # Each line after a forced break could also read as a heading or list item.
+                lines = [self.escape_line_start(t) for t in text.strip("\n").split("\n")]
+                out.append(self.line_break().join(lines))
         flush_code()
+        for number, paras in doc.footnotes:
+            text = self.cell_break.join(_one_line(self.runs(p.runs)) for p in paras if p.text.strip())
+            out.append(self.footnote(number, text))
         body = "\n\n".join(out) + "\n" if out else ""
         return self.front_matter(doc.metadata) + body
+
+
+def _one_line(text: str) -> str:
+    """Forced line breaks as spaces, for blocks that must stay on one line."""
+    return " ".join(t for t in text.split("\n") if t.strip()) if "\n" in text else text
 
 
 _MDX_ESCAPE_RE = re.compile(r"([\\`*_\[\]<>{}])")

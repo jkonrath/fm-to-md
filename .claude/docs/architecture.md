@@ -59,7 +59,9 @@ How a file moves through `fm2md`, and why it is split this way.
   what the reader uses (variables so far), logging the letters it skips.
 - `fm2md/model.py`: the IR. `Document` → `blocks` (each a `Paragraph` with a
   paragraph tag and `Run`s with optional character tags, a `Table` of
-  `TableCell`s, or a `Placeholder` for notes and out-of-scope objects). Tag names are
+  `TableCell`s, or a `Placeholder` for notes and out-of-scope objects), plus
+  `footnotes` (number and paragraphs; a `Run` with `note` set marks the
+  reference). Tag names are
   kept raw; mapping happens at render time so `fm2md tags` can list them.
 - `fm2md/config.py`: `StyleMap`, built from `DEFAULT_CONFIG` with an optional
   JSON/TOML file merged over it. Unknown tags fall back to `p`/`plain` and are
@@ -67,7 +69,7 @@ How a file moves through `fm2md`, and why it is split this way.
 - `fm2md/markdown.py`: `MarkdownRenderer` (plain Markdown; conditional text as
   HTML comments through the `condition_*` hooks). Flavors subclass it
   and override hooks (`escape`, `inline`, `heading`, `code_block`, `front_matter`,
-  `placeholder`); register them in `FLAVORS` so `--flavor` picks them up.
+  `placeholder`, `line_break`, `footnote_ref`, `footnote`); register them in `FLAVORS` so `--flavor` picks them up.
   Consecutive code paragraphs become one fenced block; consecutive list
   paragraphs of the same kind become one list.
 - `fm2md/markdown.py` also has `MdxRenderer` (flavor `mdx`), which keeps

@@ -18,6 +18,7 @@ class Run:
     char_tag: str | None = None
     condition: str | None = None  # conditional text: the condition's name ("" when not known)
     hidden: bool = False  # conditional text whose condition is hidden
+    note: int | None = None  # a footnote reference (the footnote's number); the run's text is empty
 
 
 @dataclass
@@ -76,6 +77,8 @@ class Document:
     images: list[tuple[str, bytes]] = field(default_factory=list)
     # Document properties (File > File Info) and dates, for front matter; empty fields left out.
     metadata: dict[str, str] = field(default_factory=dict)
+    # Footnotes as (number, paragraphs), numbered in the order they are referenced.
+    footnotes: list[tuple[int, list[Paragraph]]] = field(default_factory=list)
 
     def paragraphs(self) -> list[Paragraph]:
         """Every paragraph, including those inside table cells."""

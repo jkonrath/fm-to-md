@@ -139,6 +139,23 @@ def decode(data: bytes, source: str = "<data>", version: str = "", variables: di
                 doc.tag_notes.setdefault(char, "character font, name not decoded yet")
             name, hidden = condition(f, rp.hidden)
             runs.append(Run(text, char, name, hidden))
+        for pos, _ in sorted(rp.footnotes, key=lambda x: -x[0]):
+            # a footnote reference: an empty run at pos, numbered below in reading order
+            at = 0
+            for k, r in enumerate(runs):
+                if at + len(r.text) >= pos:
+                    cut = pos - at
+                    parts = [Run(r.text[:cut], r.char_tag, r.condition, r.hidden), Run("", note=0),
+                             Run(r.text[cut:], r.char_tag, r.condition, r.hidden)]
+                    runs[k : k + 1] = [x for x in parts if x.text or x.note is not None]
+                    break
+                at += len(r.text)
+            else:
+                runs.append(Run("", note=0))
+        refs = [r for r in runs if r.note is not None]
+        for r, (_, paras) in zip(refs, sorted(rp.footnotes, key=lambda x: x[0])):
+            doc.footnotes.append((len(doc.footnotes) + 1, [paragraph(p) for p in paras]))
+            r.note = len(doc.footnotes)
         for pos, paras in sorted(rp.inserts, key=lambda x: -x[0]):
             # hidden text that belongs inside this paragraph: split the run at pos
             text = " ".join(p.text.strip() for p in paras)

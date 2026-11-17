@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 _PREFIX = {7: (0x00, 0x00), 8: (0x40, 0x00), 9: (0x40, 0x00), 10: (0x40, 0x01), 11: (0x40, 0x01), 12: (0x40, 0x01)}
 _P2_EXTRA = 0x10
 _P2_EXTRA8 = 0x80  # seen in FM8 files (structured ones most), mostly on lines over 127 bytes
-_ALT_CONTROL_RE = re.compile(rb"[\x00-\x05\x07]")  # text bytes no real line holds (06 is a soft hyphen)
+_ALT_CONTROL_RE = re.compile(rb"[\x00-\x03\x05\x07]")  # text bytes no real line holds (04 and 06 are hyphens)
 _FLAGS_HI = b"\x00\x02\x10\x12\x20\x22\x40\x42"
 _FLAGS_HI7 = bytes(sorted({b | x for b in _FLAGS_HI for x in (0, 0x04)}))  # FM7 also sets bit 0x04
 
@@ -45,8 +45,14 @@ _OBJ_TYPES = rb"\x02\x06\x07\x08\x0e\x11\x12\x1b"
 _OBJ_RE = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([" + _OBJ_TYPES + rb"])", re.S)
 _OBJ_RE7 = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([\x01\x03" + _OBJ_TYPES + rb"])", re.S)
 _INT = rb"(?:[\x80-\xbf].|[\x00-\x7f])"
+# FM9+ text frame record, ending right before its segment header: <ID> 00 <class> <int> 00 00 00 00 00.
+# The class number is the file's own (02 in most small FM10 files, 03 in one, 0x11 in others).
+_FRAME_RE9 = re.compile(rb"\x00[\x00-\x3f](?!\x00\x00)..\x00([\x01-\x3f])" + _INT + rb"\x00\x00\x00\x00\x00", re.S)
 # Table cell segment header: 05 10|14 <table> <n> 00 [<row> <column>]
 _CELL_END_RE = re.compile(rb"\x05[\x10\x14](" + _INT + rb")" + _INT + rb"\x00(" + _INT + rb")(.)$", re.S)
+# Footnote text segment header: 01 10 <footnote frame> <anchor ID> 00 <number from 0> 00
+# (FM 7.2 and FM 10, set L and the FM10 k04).
+_FOOTNOTE_END_RE = re.compile(rb"\x01[\x10\x14](?:" + _INT + rb")(" + _INT + rb")\x00([\x00-\x7f])\x00$", re.S)
 
 # Paragraph and character format records start with this block.
 _FORMAT_RE = re.compile(rb"\x06[\x01-\x0f][\x00-\x0f]\x00[\x00-\x0f]{2}\x00[\x00\x01]\x00\x00.\x00\x00\x00\x00", re.S)
@@ -154,7 +160,7 @@ def line_header_len(gap: bytes) -> int:
     if len(gap) > 20 and len(ks) > 1:
         for k in reversed(ks):
             rest = gap[: len(gap) - k]
-            if _CELL_END_RE.search(rest) is not None or parse_segment_header(rest) is not None:
+            if _CELL_END_RE.search(rest) is not None or _FOOTNOTE_END_RE.search(rest) is not None or parse_segment_header(rest) is not None:
                 return k
     return ks[-1]
 
@@ -254,7 +260,12 @@ _CONTROL_RE = re.compile(rb"\x00")
 
 def _plausible_start(pre: bytes) -> bool:
     """FM7/8 check: a line follows the previous line directly, a segment header, or a cell header."""
-    return not pre or parse_segment_header(pre) is not None or _CELL_END_RE.search(pre) is not None
+    return (
+        not pre
+        or parse_segment_header(pre) is not None
+        or _CELL_END_RE.search(pre) is not None
+        or _FOOTNOTE_END_RE.search(pre) is not None
+    )
 
 
 def line_prefix(data: bytes) -> tuple[int, int]:
@@ -340,10 +351,11 @@ class Segment:
     lines: list[Line] = field(default_factory=list)
     hidden: bool = False  # in the HIDDEN flow: conditional text that is hidden
     flow_start: bool = False  # first frame of a flow whose last frame is main flow (any object type)
+    footnote: int | None = None  # anchor ID of the footnote this segment holds the text of
 
     @property
     def is_main_flow(self) -> bool:
-        return self.seq is not None and self.table is None and not self.hidden and (
+        return self.seq is not None and self.table is None and self.footnote is None and not self.hidden and (
             self.obj_type in (OBJ_BODY, OBJ_TEXT7, OBJ_TEXT7_FIRST, OBJ_FIRST) or self.seq > 1 or self.flow_start
         )
 
@@ -354,6 +366,7 @@ def segments(data: bytes) -> list[Segment]:
     obj_re = _OBJ_RE7 if major < 8 else _OBJ_RE
     segs: list[Segment] = []
     fm7_typed: list[Segment] = []  # FM8 segments that have FM7's body object type
+    frame_class: dict[int, int] = {}  # FM9+: id(segment) -> class from its text-frame record
     cur: Segment | None = None
     for line, pre in iter_lines(data):
         obj = None
@@ -367,14 +380,23 @@ def segments(data: bytes) -> list[Segment]:
             # only before a segment header: elsewhere the pattern also matches inside text.
             for alt in _OBJ_RE7.finditer(pre):
                 pass
-        if hdr or obj or cur is None or len(pre) > 96 or _CELL_END_RE.search(pre):
+        note = _FOOTNOTE_END_RE.search(pre)
+        if hdr or obj or cur is None or len(pre) > 96 or _CELL_END_RE.search(pre) or note:
             cur = Segment(line.offset, obj_type=obj.group(1)[0] if obj else None)
             if alt and alt.group(1)[0] == OBJ_TEXT7:
                 fm7_typed.append(cur)
             if hdr:
                 cur.frame, cur.seq = hdr.frame, hdr.seq
+                if major >= 9 and cur.obj_type is None:
+                    k = None
+                    for k in _FRAME_RE9.finditer(pre):
+                        pass
+                    if k:
+                        frame_class[id(cur)] = k.group(1)[0]
                 first = [hdr.links[0]] if hdr.links[0] else []
                 cur.listed = list(dict.fromkeys(first + hdr.lists[0] + hdr.lists[1] + hdr.lists[2]))
+            if note and not hdr:
+                cur.footnote = read_int(note.group(1), 0)[0]
             cell = _CELL_END_RE.search(pre)
             if cell:  # the object type before a cell varies, so the cell header decides
                 cur.table = read_int(cell.group(1), 0)[0]
@@ -386,6 +408,15 @@ def segments(data: bytes) -> list[Segment]:
     if len(fm7_typed) > sum(s.obj_type == OBJ_BODY for s in segs):
         for s in fm7_typed:
             s.obj_type = OBJ_TEXT7
+    # FM9+ object class numbers are the file's own. The class most text frames have
+    # (master-page frames included) is the text-frame class: its segments are treated
+    # like 0x02 ones, so a one-frame body flow (k03 in FM 10) is found.
+    if frame_class:
+        top, n = Counter(frame_class.values()).most_common(1)[0]
+        if n >= 2 and top not in (OBJ_CELL,):
+            for s in segs:
+                if frame_class.get(id(s)) == top and s.table is None:
+                    s.obj_type = OBJ_FIRST
     flows = text_flows(data)
     hidden = {f for fl in flows if fl.tag == HIDDEN_FLOW for f in (fl.first, fl.last)}
     for s in segs:
@@ -601,7 +632,7 @@ def flow_chains(segs: list[Segment]) -> list[list[Segment]]:
 
 FM7_FONT_ESCAPE = 0xC4  # FM7 font escape 1b 00 09 XX 1b: font index is XX - 0xc4
 _DROP = {0x0A, 0x0B, 0x0D}  # end of paragraph, end of cell/flow, soft line break or hyphen (hypothesis)
-_MAP = {0x08: "\t", 0x09: "\t", 0x11: " "}  # tab, tab, hard space
+_MAP = {0x08: "\t", 0x09: "\n", 0x11: " "}  # tab, forced line break (MIF HardReturn), hard space
 
 
 def decode_runs(
@@ -679,6 +710,8 @@ class RawParagraph:
     hidden: bool = False  # hidden conditional text (from the HIDDEN flow)
     # Hidden conditional text that belongs inside this paragraph: (position in text, paragraphs).
     inserts: list[tuple[int, list["RawParagraph"]]] = field(default_factory=list)
+    # Footnotes referenced in this paragraph: (position in text, the footnote's paragraphs).
+    footnotes: list[tuple[int, list["RawParagraph"]]] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -824,6 +857,14 @@ _ROW_RE = re.compile(
 )
 _ROW_CELL_RE = re.compile(rb"[\x01-\x07](" + _INT + rb")(" + _INT + rb")(.)\x00(.)(.)(.)", re.S)
 _ANCHOR_RE = re.compile(rb"\x1c[\x02\x03]\xc0(.)\x1c", re.S)
+# Any anchor: 1c <k> <b1> <b2> 1c. The code (k, high nibble of b1) is the file's own
+# (02 c0 in most FM 10 files, 02 b0, 04 90...); (b1 & 0x0f) << 8 | b2 is the object's ID.
+_ANCHOR_ANY_RE = re.compile(rb"\x1c[\x01-\x04](.)(.)\x1c", re.S)
+# Table record: <class> <table ID> <first row> <last row> 02 <columns> 00 00 00 00 00 00.
+# The class number is the file's own (04, 05, 0x15, 0x21...).
+_TABLE_REC_RE = re.compile(
+    rb"[\x01-\x3f](" + _INT + rb")(" + _INT + rb")(" + _INT + rb")\x02[\x01-\x50]\x00\x00\x00\x00\x00\x00", re.S
+)
 
 
 REFERENCE_TABLE_TITLES = {
@@ -879,6 +920,41 @@ def table_rows(data: bytes) -> list[RowRecord]:
     return out
 
 
+def table_ids(data: bytes, rows: list[RowRecord] | None = None) -> dict[int, int]:
+    """Table ID (the number in its anchor) to row group, from the table records.
+
+    A table record names the table's first and last row; it counts only when
+    exactly one group's row chain starts and ends with those rows.
+    """
+    rows = table_rows(data) if rows is None else rows
+    by_group: dict[int, list[RowRecord]] = {}
+    for r in rows:
+        by_group.setdefault(r.group, []).append(r)
+    ends: dict[tuple[int, int], list[int]] = {}
+    for g, rs in by_group.items():
+        chain = _chain(rs)
+        ends.setdefault((chain[0].row, chain[-1].row), []).append(g)
+    found: dict[int, set[int]] = {}
+    for m in _TABLE_REC_RE.finditer(data):
+        tid, first, last = (read_int(m.group(k), 0)[0] for k in (1, 2, 3))
+        groups = ends.get((first, last), [])
+        if len(groups) == 1:
+            found.setdefault(tid, set()).add(groups[0])
+    return {tid: gs.pop() for tid, gs in found.items() if len(gs) == 1}
+
+
+def anchor_ids(raw: bytes) -> list[int]:
+    """IDs of the objects anchored in a line (FM 8 and later numbering)."""
+    return [(m.group(1)[0] & 0x0F) << 8 | m.group(2)[0] for m in _ANCHOR_ANY_RE.finditer(raw)]
+
+
+def table_anchors(raw: bytes) -> list[int]:
+    """Anchor IDs in a line that can be tables: not one of a consecutive pair, since
+    cross-references and variables are anchored at both ends of their text."""
+    ids = anchor_ids(raw)
+    return [a for a in ids if a - 1 not in ids and a + 1 not in ids]
+
+
 @dataclass
 class RawCell:
     paragraphs: list[RawParagraph]
@@ -931,6 +1007,7 @@ def flow_items(data: bytes, variables: dict[str, str] | None = None) -> list[Raw
         groups.setdefault(r.group, []).append(r)
         owners.setdefault(r.cells[0].cell_id, []).append(r.group)
     heads = {_chain(rows)[0].cells[0].cell_id: g for g, rows in groups.items()}  # first cell of each table
+    by_id = table_ids(data, [r for rows in groups.values() for r in rows])
     cells: dict[tuple[int, int, int], Segment] = {}
     for seg in segs:
         if seg.table is not None and seg.row is not None:
@@ -974,6 +1051,9 @@ def flow_items(data: bytes, variables: dict[str, str] | None = None) -> list[Raw
     chains = flow_chains(segs)
     # Tables anchored in small side flows are FrameMaker's reference-page tables: leave them out.
     with_tables = {id(s) for n, chain in enumerate(chains) if n == 0 or len(chain) >= 3 for s in chain}
+    # Anchor IDs and table IDs can collide with other objects' IDs (a cross-reference
+    # numbered like a table), so a table that a segment header names is placed only there.
+    listed_any = {g for chain in chains for s in chain if id(s) in with_tables for g in listed_groups(s)}
     for seg in (s for chain in chains for s in chain):
         pending = [g for g in listed_groups(seg) if g not in placed] if id(seg) in with_tables else []
         after: RawParagraph | None = None  # last paragraph of this segment with an anchor
@@ -983,6 +1063,14 @@ def flow_items(data: bytes, variables: dict[str, str] | None = None) -> list[Raw
             if para is not last_para:
                 out.append(para)
                 last_para = para
+            # FM9+: a table whose anchor is in this line goes right after this paragraph.
+            if major >= 9 and id(seg) in with_tables:
+                here = [g for a in table_anchors(line.raw) if (g := by_id.get(a)) is not None and g not in placed
+                        and (g in pending or g not in listed_any)]
+                if here:
+                    placed.update(here)
+                    pending = [g for g in pending if g not in here]
+                    out.extend(build(g) for g in dict.fromkeys(here))
             anchors = [m.group(1)[0] for m in _ANCHOR_RE.finditer(line.raw)]
             if anchors:
                 after = para
@@ -1002,6 +1090,7 @@ def flow_items(data: bytes, variables: dict[str, str] | None = None) -> list[Raw
                 table.anchored = False
                 out.append(table)
     _place_hidden(data, segs, font_at, enc, out)
+    _attach_footnotes(segs, font_at, enc, out)
     if variables:
         own = user_variables(data)
         for item in out:
@@ -1009,6 +1098,29 @@ def flow_items(data: bytes, variables: dict[str, str] | None = None) -> list[Raw
             for para in paras:
                 substitute_variables(para, own, variables)
     return out
+
+
+def _attach_footnotes(segs: list[Segment], font_at: dict[int, int | None], enc: str, out: list) -> None:
+    """Attach each footnote's text to the paragraph whose anchor has the footnote's ID.
+
+    A footnote's text is a small segment with header ``01 10 <frame> <anchor ID> 00 <n> 00``;
+    the reference in the text is an anchor ``1c <k> <b1> <b2> 1c`` with that ID.
+    """
+    notes: dict[int, list[RawParagraph]] = {}
+    for s in segs:
+        if s.footnote is not None and s.footnote not in notes:
+            paras: list[RawParagraph] = []
+            for line in s.lines:
+                _add_line(paras, line, font_at[line.offset], enc)
+            notes[s.footnote] = [p for p in paras if p.text.strip()]
+    if not notes:
+        return
+    for item in out:
+        if not isinstance(item, RawParagraph):
+            continue
+        for pos, n in sorted(item.marks + item.refs):
+            if n in notes:
+                item.footnotes.append((pos, notes.pop(n)))
 
 
 # ----- embedded images -----------------------------------------------------------

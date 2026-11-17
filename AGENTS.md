@@ -8,8 +8,9 @@ Read this file before making changes, and keep it current as you work.
 Proof of concept, in Phase 2 (text extraction). `convert` writes Markdown
 for FM 7 to 12 documents and books: main-flow text in reading order (about
 99% of paragraphs in order on the FM10 samples), with character-format runs,
-and tables as pipe tables (most at their place in the text, the rest at the
-end of the file). `--importFormats` (DZBatcher's key letters) imports
+tables as pipe tables (most at their place in the text, the rest at the
+end of the file), footnotes as Markdown footnotes, and forced line breaks
+as Markdown hard breaks. `--importFormats` (DZBatcher's key letters) imports
 definitions from other files; only variables (`v`, also `--variables`)
 change the output so far. `--images` saves embedded images. `--fern`
 writes a Fern Docs project (`.mdx` pages and a `docs.yml` navigation that
@@ -189,6 +190,21 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-17 (FM 10 test files, set P):** Jon saved the k01 to k11 test
+  files in FM 10. Fixes, each checked against the k files and the 555
+  older samples (no text lost anywhere): the text-frame object class is
+  the file's own number, so it is now taken from the file (k03's body was
+  empty); lines in the `40 00` form may hold `04`, a discretionary hyphen
+  (k09 lost its last three paragraphs); byte `09` is a forced line break,
+  not a tab (FM 7.2 and 10); FM 9+ tables are placed from table records
+  and their anchors (k05; 73 more tables placed in the older samples);
+  footnote text is read and written as Markdown footnotes (k04, FM 7.2
+  and 10). New hooks `footnote_ref`, `footnote` and `line_break` in
+  `markdown.py`; `Run.note` and `Document.footnotes` in the model. FM 9+
+  character formats and conditions are still not named: the font records
+  are found but the numbering has gaps that can't be predicted yet
+  (FORMAT_NOTES "Next steps" 6). Tests in `tests/test_fm10_tests.py`.
 
 - **2026-11-16 (TODO.md):** Jon asked for the gaps-and-pass-through list
   to live in the repo. `TODO.md` at the root has both tables (what doesn't
