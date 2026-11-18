@@ -9,10 +9,14 @@ Proof of concept, in Phase 2 (text extraction). `convert` writes Markdown
 for FM 7 to 12 documents and books: main-flow text in reading order (about
 99% of paragraphs in order on the FM10 samples), with character-format runs,
 tables as pipe tables (most at their place in the text, the rest at the
-end of the file), footnotes as Markdown footnotes, and forced line breaks
-as Markdown hard breaks. `--importFormats` (DZBatcher's key letters) imports
+end of the file; HTML tables when cells straddle), footnotes as Markdown
+footnotes, forced line breaks as Markdown hard breaks, cross-references as
+links to their targets (across a book's chapters), and run-in heads joined
+to their paragraph. `--importFormats` (DZBatcher's key letters) imports
 definitions from other files; only variables (`v`, also `--variables`)
-change the output so far. `--images` saves embedded images. `--fern`
+change the output so far. `--images` saves embedded images and lists links
+to them at the end of the file. `--tag-comments`, `--refresh-insets` and
+`--show`/`--hide` (build one version of conditional text) are opt-in. `--fern`
 writes a Fern Docs project (`.mdx` pages and a `docs.yml` navigation that
 follows the book; `fm2md/fern.py`).
 Each Markdown file starts with YAML front matter from File Info and the
@@ -26,7 +30,8 @@ the PDFs; about 98% of FM 9 to 12 paragraphs, the rest keep a font guess).
 FM8 text is read; FM8 tags are exact when the format fonts agree with the
 text's fonts (checked against one FM8 MIF), and guessed otherwise (set G).
 Conditional text is kept as HTML comments naming the condition (hidden text
-commented out, put back in place for FM8; FM7 hidden-flow text goes at the end).
+commented out, put back in place for FM8; FM7 hidden-flow text goes at the end),
+unless `--show`/`--hide` pick one version.
 FM4 text is read by a separate reader (`fm2md/fm4.py`), with headings guessed
 from text size.
 Character formats are exact for FM7, and for FM 9+ files whose font list
@@ -112,9 +117,15 @@ supplying the tag → Markdown mapping. Details and rationale:
   the decoder learns cross-reference formats or condition settings, move
   `c` or `x` to applied in `FLAGS` and return the data from `run`.
 - **Books:** `fm2md/book.py` reads the component list in book order.
-  `convert` skips generated components (TOC, index, lists), converts the
+  `convert` skips generated components (index, lists), converts the
   rest one `.md` per `.fm` (deduplicating file names), keeps going when one
   chapter fails, and writes `index.md` linking the chapters in order. A
+  generated TOC is read too and kept only for the text before its first
+  entry (`cli._drop_toc_entries`). `convert` reads every file before
+  writing any (`_read_one`, then `_link_book`, then `_write_one`), so a
+  cross-reference can link into another chapter: the renderer's
+  `anchors(doc)` gives each target's anchor, and `external` maps a
+  target's source text to `file.md#anchor`. A
   book listed inside a book is expanded in place (`cli._book_tree`; flat
   for `index.md`, a nested section for `--fern`).
 - **Fern output:** `convert --fern` renders with `MdxRenderer` (the `mdx`
@@ -127,9 +138,23 @@ supplying the tag → Markdown mapping. Details and rationale:
   `index.md`. Any new raw HTML or comment in the renderer needs an MDX
   form in `MdxRenderer` too.
   `info` on a book lists its components.
+- **Cross-references:** `fmtext.anchor_table` (anchor ID to type and n),
+  `xref_sources` (n to the target's `<id>: <tag>: <text>`) and
+  `xref_markers` (marker anchor ID to that text) are decoded per file;
+  `reader.xref_spans` sets `Run.xref` on a cross-reference's text and
+  `Paragraph.targets` on its target. `MarkdownRenderer.xref` drops the
+  page number (`reader.PAGE_REF_RE`) and links to a heading's slug or an
+  `<a id="xref-<id>">` anchor (`target_anchor`). See FORMAT_NOTES "Anchor
+  table and cross-references".
+- **Opt-in transforms:** `reader.select_conditions` (`--show`/`--hide`)
+  makes conditional text plain or drops it before rendering;
+  `read_document(refresh_insets=True)` splits paragraphs at text-inset
+  anchors (`Document.insets`) and swaps in the source file's text;
+  `renderer.tag_comments` writes `<!-- tag: Name -->` for unmapped tags.
 - **Mapping rules:** `fm2md/config.py`. Paragraph kinds: `h1`..`h6`, `p`,
   `ul`, `ol`, `code`, `quote`, `skip`. Character kinds: `bold`, `italic`,
-  `bold-italic`, `code`, `plain`. A JSON or TOML file merges over
+  `bold-italic`, `code`, `sup`, `sub`, `strike`, `plain` (Superscript,
+  Subscript, Strikethrough and Underline have defaults). A JSON or TOML file merges over
   `DEFAULT_CONFIG`; unmapped tags are logged once and rendered as plain.
 - **Format knowledge:** everything learned about the binary format goes in
   [FORMAT_NOTES.md](FORMAT_NOTES.md) at the repo root, the project's main
@@ -193,6 +218,25 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-18 (16 output decisions):** Jon approved 16 recommendations on
+  how content should come out. Done: cross-references become links
+  (heading slug, `<a id>` anchor, or another chapter's file) without "on
+  page N", from the newly decoded anchor table, cross-reference records
+  and target markers (5,426 of 5,437 found sources point at a marker in
+  the same file); `<sup>`/`<sub>` from FM 7 font records' position byte and
+  `~~ ~~` for formats named Strikethrough, underline dropped; run-in heads
+  (line flag 0x80) joined as `**Head.** text`; `--tag-comments`; HTML tables
+  for tables with straddles (row spans now read); bullets and numbers kept
+  in cells; image links at the end of the file with `--images`; mid-line
+  soft hyphens as U+00AD (hard spaces were already U+00A0); footnote
+  paragraphs indented; a book's generated TOC kept for the text before its
+  entries; `--refresh-insets`; `--show`/`--hide`. Unchanged by decision:
+  the empty header row for tables with no heading row, unplaced tables at
+  the end, resolved variable text, stored inset copies by default, and
+  condition comments by default. Over the 580 readable samples, 298 outputs
+  change (184 gain HTML tables, 111 links, 22 run-in joins); the only words
+  lost are page numbers. Tests in `tests/test_recommendations.py`.
 
 - **2026-11-17 (FM 10 test files, set P):** Jon saved the k01 to k11 test
   files in FM 10. Fixes, each checked against the k files and the 555

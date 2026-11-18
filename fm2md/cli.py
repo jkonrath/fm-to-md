@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import sys
 from pathlib import Path
 
@@ -12,8 +13,8 @@ from fm2md.book import read_book, resolve
 from fm2md import fern, imports
 from fm2md.config import ConfigError, load_style_map
 from fm2md.markdown import FLAVORS
-from fm2md.model import Placeholder
-from fm2md.reader import NotImplementedYetError, UnsupportedFileError, read_document
+from fm2md.model import Paragraph
+from fm2md.reader import NotImplementedYetError, UnsupportedFileError, read_document, select_conditions
 from fm2md.signature import NotFrameMakerError, read_signature
 
 log = logging.getLogger("fm2md")
@@ -22,19 +23,56 @@ log = logging.getLogger("fm2md")
 OK, FAILED, USAGE = 0, 1, 2
 
 
+_TOC_FILES: set[Path] = set()  # a book's generated TOC files met by _book_tree
+
+
+def _drop_toc_entries(doc) -> bool:
+    """Keep only the paragraphs of a generated TOC that aren't its entries; False when none are left.
+
+    FrameMaker names the formats of generated entries after their source with
+    "TOC" added (Heading1TOC); where the tag isn't known, an entry is a
+    paragraph ending in a tab and a page number. The reference-page entry
+    formats (``<$paratext>``) and a bare "Contents" title count as entries.
+    What comes before the first entry is kept; the entries and everything
+    after them (reference pages) go. A TOC with no entry found is dropped.
+    """
+    def entry(b) -> bool:
+        if not isinstance(b, Paragraph):
+            return False
+        text = b.text.strip()
+        return (
+            b.tag.lower().endswith("toc")
+            or "<$" in text  # the entry formats on the reference page
+            or bool(_TOC_ENTRY_RE.search(b.text))
+            or text.lower() in _TOC_TITLES
+        )
+
+    first = next((k for k, b in enumerate(doc.blocks) if entry(b)), 0)
+    doc.blocks = [b for b in doc.blocks[:first] if isinstance(b, Paragraph)]
+    return any(b.text.strip() for b in doc.blocks)
+
+
+# A TOC entry ends in a tab and its page number ("Installing\t12", "Setup\t3-4").
+_TOC_ENTRY_RE = re.compile(r"\t\s*[\divxlcIVXLC][\w.\-\u2013]*\s*$")
+_TOC_TITLES = {"contents", "table of contents", "inhalt", "inhaltsverzeichnis", "sommaire", "table des matières"}
+
+
 def _book_tree(path: Path, seen: frozenset[Path] = frozenset()) -> list[Path | tuple[Path, list]]:
     """A book's chapters in book order; a book inside the book is (its path, its own tree).
 
-    Generated components (TOC, index, lists) are skipped: the output gets
-    its own index or navigation instead.
+    Generated components (index, lists) are skipped: the output gets its own
+    index or navigation instead. A generated TOC is listed, and convert keeps
+    only what isn't a TOC entry (some TOC files hold written text too).
     """
     seen = seen | {path.resolve()}
     tree: list[Path | tuple[Path, list]] = []
     for comp in read_book(path):
-        if comp.is_generated:
+        if comp.is_generated and comp.generated != "TOC":
             log.debug("skipping generated component %s (%s)", comp.path, comp.generated)
             continue
         sub = resolve(path, comp)
+        if comp.generated == "TOC":
+            _TOC_FILES.add(sub)  # kept only for paragraphs that aren't TOC entries (see _drop_toc_entries)
         if sub.suffix.lower() == ".book" and sub.exists() and read_signature(sub).kind == "book":
             if sub.resolve() in seen:
                 log.warning("%s includes itself; skipped", sub)
@@ -55,8 +93,13 @@ def _flatten(tree: list) -> list[Path]:
 def _inputs(path: Path) -> list[Path]:
     """Expand an input path into the .fm files to process, in book order."""
     if read_signature(path).kind == "book":
-        return _flatten(_book_tree(path))
+        return [p for p in _flatten(_book_tree(path)) if p not in _TOC_FILES]
     return [path]
+
+
+def _names(values: list[str] | None) -> set[str]:
+    """Condition names from repeated, comma-separated --show/--hide values."""
+    return {n.strip() for v in values or () for n in v.split(",") if n.strip()}
 
 
 def _md_name(src: Path, used: set[str], ext: str = ".md") -> str:
@@ -79,32 +122,48 @@ def write_index(out_dir: Path, title: str, chapters: list[tuple[str, str]]) -> P
     return dest
 
 
-def _convert_one(src: Path, args: argparse.Namespace, renderer, variables, dest_dir: Path, used: set[str], ext: str):
-    """Convert one .fm file; returns (Document, output path), or None when it failed."""
+def _read_one(src: Path, args: argparse.Namespace, variables):
+    """Read one .fm file; None when it failed (the error is logged)."""
+    if src in _TOC_FILES and not src.exists():
+        log.debug("generated TOC %s not found; skipped", src)
+        return None
     try:
-        doc = read_document(src, variables)
+        doc = read_document(src, variables, refresh_insets=args.refresh_insets)
         if args.no_metadata:
             doc.metadata = {}
+        if args.show or args.hide:
+            select_conditions(doc, _names(args.show), _names(args.hide))
+        return doc
     except (NotFrameMakerError, UnsupportedFileError, NotImplementedYetError, OSError) as e:
         log.error("%s", e)
         return None
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / _md_name(src, used, ext)
+
+
+def _write_one(doc, renderer, args: argparse.Namespace, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
     text = renderer.render(doc)
     if args.images and doc.images:
-        image_dir = dest_dir / (dest.stem + "-images")
+        image_dir = dest.parent / (dest.stem + "-images")
         image_dir.mkdir(exist_ok=True)
+        names = []
         for n, (ext_, blob) in enumerate(doc.images, 1):
             (image_dir / f"image-{n}.{ext_}").write_bytes(blob)
-        count = len(doc.images)
-        note = (
-            f"{count} embedded image{'' if count == 1 else 's'} saved in {image_dir.name}/; "
-            "their place in the text is not decoded yet"
-        )
-        text += "\n" + renderer.placeholder(Placeholder("note", note)) + "\n"
+            names.append(f"{image_dir.name}/image-{n}.{ext_}")
+        text += "\n" + renderer.images_section(names) + "\n"
     dest.write_text(text, encoding="utf-8")
     log.info("wrote %s", dest)
-    return doc, dest
+
+
+def _link_book(renderer, docs: list[tuple[object, Path]]) -> None:
+    """Point cross-references at their targets in the other files being converted."""
+    external: dict[str, str] = {}
+    referenced: set[str] = set()
+    for doc, dest in docs:
+        for src, name in renderer.anchors(doc).items():
+            external.setdefault(src, f"{dest.name}#{name}")
+        referenced |= {r.xref for p in doc.paragraphs() for r in p.runs if r.xref}
+    renderer.external = external
+    renderer.referenced = referenced
 
 
 def cmd_convert(args: argparse.Namespace) -> int:
@@ -117,6 +176,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         log.error("--fern writes MDX; it can't be combined with --flavor %s", args.flavor)
         return USAGE
     renderer = FLAVORS["mdx" if args.fern else args.flavor](styles)
+    renderer.tag_comments = args.tag_comments
     try:
         variables = imports.run(args.imports or []).variables
     except (NotFrameMakerError, OSError) as e:
@@ -128,23 +188,37 @@ def cmd_convert(args: argparse.Namespace) -> int:
     tree: list = _book_tree(src_path) if is_book else [src_path]
     status = OK
     used: set[str] = set()
+    ext = ".mdx" if args.fern else ".md"
+    dest_dir = out_dir / fern.FERN_DIR / fern.PAGES_DIR if args.fern else out_dir
+
+    # Read every file first, so cross-references can point into the other chapters.
+    done: dict[Path, tuple] = {}
+    for src in _flatten(tree):
+        doc = _read_one(src, args, variables)
+        if doc is None:
+            if src not in _TOC_FILES:  # a generated TOC that can't be read is only skipped
+                status = FAILED
+            continue
+        if src in _TOC_FILES and not _drop_toc_entries(doc):
+            log.debug("skipping generated TOC %s: it holds only TOC entries", src)
+            continue
+        done[src] = (doc, dest_dir / _md_name(src, used, ext))
+    _link_book(renderer, list(done.values()))
+    for doc, dest in done.values():
+        _write_one(doc, renderer, args, dest)
 
     if args.fern:
         fern_dir = out_dir / fern.FERN_DIR
-        pages_dir = fern_dir / fern.PAGES_DIR
 
         def walk(items: list) -> list:
-            nonlocal status
             nav: list = []
             for item in items:
                 if isinstance(item, tuple):
                     nav.append(fern.Section(item[0].stem, walk(item[1])))
                     continue
-                done = _convert_one(item, args, renderer, variables, pages_dir, used, ".mdx")
-                if done is None:
-                    status = FAILED
+                if item not in done:
                     continue
-                doc, dest = done
+                doc, dest = done[item]
                 title = fern.page_title(doc, styles, item.stem)
                 nav.append(fern.Page(title, f"{fern.PAGES_DIR}/{dest.name}"))
             return nav
@@ -159,13 +233,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 log.info("wrote %s", dest)
         return status
 
-    chapters: list[tuple[str, str]] = []
-    for src in _flatten(tree):
-        done = _convert_one(src, args, renderer, variables, out_dir, used, ".md")
-        if done is None:
-            status = FAILED
-            continue
-        chapters.append((src.stem, done[1].name))
+    chapters = [(src.stem, dest.name) for src, (_, dest) in done.items()]
     if is_book and chapters:
         log.info("wrote %s", write_index(out_dir, src_path.stem, chapters))
     return status
@@ -253,7 +321,34 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="leave out the YAML front matter (title, author, dates and other File Info fields)",
     )
-    c.add_argument("--images", action="store_true", help="save embedded images next to each Markdown file")
+    c.add_argument(
+        "--images",
+        action="store_true",
+        help="save embedded images next to each Markdown file, with links to them at the end of the file",
+    )
+    c.add_argument(
+        "--tag-comments",
+        action="store_true",
+        help="put <!-- tag: Name --> before each paragraph whose tag isn't mapped in the config",
+    )
+    c.add_argument(
+        "--refresh-insets",
+        action="store_true",
+        help="read each text inset from its source file instead of using the copy stored in the document",
+    )
+    c.add_argument(
+        "--show",
+        action="append",
+        metavar="CONDITION[,CONDITION...]",
+        help="build one version: show text in these conditions, as plain text (repeatable)",
+    )
+    c.add_argument(
+        "--hide",
+        action="append",
+        metavar="CONDITION[,CONDITION...]",
+        help="build one version: leave out text in these conditions (repeatable). "
+        "With --show or --hide, other conditions keep their saved show/hide state and no condition comments are written",
+    )
     c.add_argument("--flavor", choices=sorted(FLAVORS), default="plain", help="Markdown flavor (default: plain)")
     c.add_argument(
         "--fern",

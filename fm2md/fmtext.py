@@ -33,6 +33,7 @@ _FLAGS_HI7 = bytes(sorted({b | x for b in _FLAGS_HI for x in (0, 0x04)}))  # FM7
 
 PARA_START = 0x20
 PARA_END = 0x40
+RUN_IN = 0x80  # a paragraph's first line has this flag when it follows a run-in head (set L k08)
 
 OBJ_BODY = 0x11  # object type before main-flow segments
 OBJ_CELL = 0x12  # object type before table cells and other small flows
@@ -454,6 +455,106 @@ def conditional_markers(data: bytes) -> dict[int, str]:
     return out
 
 
+# ----- anchors and cross-references -------------------------------------------
+#
+# Near the start of the file, after the string ``3.0a``, is the anchor table:
+# a header ``00 <3 bytes> <count> 00`` and then one entry per anchor,
+# ``00 <3 bytes> <type> <n>`` (type and n compact integers). An anchor
+# ``1c <k> <b1> <b2> 1c`` in the text is entry number (b1 & 0x0f) << 8 | b2,
+# counting the header as 0. Types: 02 marker, 03 start and 04 end of a
+# cross-reference, 06 footnote, 08 variable (and table, FM 7 and 8), 01 frame.
+# For a cross-reference, n is its number in the cross-reference list.
+
+ANCHOR_MARKER, ANCHOR_XREF_START, ANCHOR_XREF_END = 0x02, 0x03, 0x04
+
+
+def anchor_table(data: bytes) -> list[tuple[int, int]]:
+    """Anchor ID to (type, n); index 0 is the header. Empty when the table isn't found."""
+    i = data.find(b"3.0a", 0, 0x4000)
+    if i < 0:
+        return []
+    k = i + 6
+    r = read_int(data, k + 4) if k < len(data) and data[k] == 0 else None
+    if r is None or r[1] >= len(data) or data[r[1]] != 0:
+        return []
+    count, k = r[0], r[1] + 1
+    out: list[tuple[int, int]] = [(0, 0)]
+    while len(out) <= count and k + 6 <= len(data):
+        if data[k] != 0:
+            k += 2  # some entries (variables, frames) carry two more bytes
+        if k + 6 > len(data) or data[k] != 0:
+            break
+        t = read_int(data, k + 4)
+        v = read_int(data, t[1]) if t else None
+        if v is None:
+            break
+        out.append((t[0], v[0]))
+        k = v[1]
+    return out
+
+
+# A cross-reference: <n> <format> 00 00 02 00 <length> <source text> 00, where the
+# source text is the target marker's ``<id>: <tag>: <text>``. Cross-references
+# whose source isn't stored (some FM 7 files: <n> <format> 00 01 00) have no record here.
+_XREF_RE = re.compile(rb"(?<=[\x00-\xff]{8})(" + _INT + rb")(?:" + _INT + rb")\x00\x00\x02\x00(" + _INT + rb")(\d+: )", re.S)
+# A cross-reference target marker (MIF type 9): <anchor ID> 0a 00 <length> <id>: <tag>: <text> 00.
+_XREF_MARKER_RE = re.compile(rb"\x0a\x00(" + _INT + rb")(\d+: )", re.S)
+
+
+def _counted_string(data: bytes, len_at: int, enc: str) -> tuple[str, int] | None:
+    r = read_int(data, len_at)
+    if r is None:
+        return None
+    n, j = r
+    raw = data[j : j + n]
+    if len(raw) != n or b"\x00" in raw or j + n >= len(data) or data[j + n] != 0:
+        return None
+    return raw.decode(enc, "replace").replace("\x11", " "), j + n
+
+
+def xref_sources(data: bytes) -> dict[int, str]:
+    """Cross-reference number (n in the anchor table) to its source text ``<id>: <tag>: <text>``."""
+    enc = text_encoding(major_version(data))
+    out: dict[int, str] = {}
+    for m in _XREF_RE.finditer(data):
+        n = read_int(data, m.start(1))
+        s = _counted_string(data, m.start(2), enc)
+        if n and s:
+            out.setdefault(n[0], s[0])
+    return out
+
+
+def xref_markers(data: bytes) -> dict[int, str]:
+    """Anchor ID of each cross-reference target marker to its text ``<id>: <tag>: <text>``."""
+    enc = text_encoding(major_version(data))
+    out: dict[int, str] = {}
+    for m in _XREF_MARKER_RE.finditer(data):
+        i = m.start()
+        if i >= 2 and data[i - 2] == 0:
+            mid = data[i - 1]
+        elif i >= 3 and data[i - 3] == 0 and 0x80 <= data[i - 2] < 0xC0:
+            mid = (data[i - 2] & 0x3F) << 8 | data[i - 1]
+        else:
+            continue
+        s = _counted_string(data, m.start(1), enc)
+        if s:
+            out.setdefault(mid, s[0])
+    return out
+
+
+# A text inset (a file imported by reference): 00 01 <x> 04 02 <length> <source path> 00,
+# the path in FrameMaker's <c>/<u> form (set D 13-inset, FM 7; the same records in
+# set B's FM 10 title pages). In the text, the inset's stored copy runs from an
+# anchor of type 03 to one of type 04 with the same n, in a later paragraph.
+_INSET_RE = re.compile(rb"\x00\x01[\x00-\x7f]\x04\x02([\x01-\x7f])((?:<[cuvr]>[^\x00<]*)+)\x00", re.S)
+
+
+def text_insets(data: bytes) -> list[str]:
+    """Source paths of the document's text insets (``<u><c>common<c>a.fm`` form), in record order."""
+    enc = text_encoding(major_version(data))
+    return [m.group(2).decode(enc, "replace") for m in _INSET_RE.finditer(data) if m.group(1)[0] == len(m.group(2))]
+
+
 def _place_hidden(
     data: bytes, segs: list[Segment], font_at: dict[int, int | None], enc: str, out: list
 ) -> None:
@@ -633,6 +734,7 @@ def flow_chains(segs: list[Segment]) -> list[list[Segment]]:
 FM7_FONT_ESCAPE = 0xC4  # FM7 font escape 1b 00 09 XX 1b: font index is XX - 0xc4
 _DROP = {0x0A, 0x0B, 0x0D}  # end of paragraph, end of cell/flow, soft line break or hyphen (hypothesis)
 _MAP = {0x08: "\t", 0x09: "\n", 0x11: " "}  # tab, forced line break (MIF HardReturn), hard space
+SOFT_HYPHEN = 0x06  # a word broken at a line end (dropped), or a soft hyphen in mid-line (U+00AD)
 
 
 def decode_runs(
@@ -641,6 +743,7 @@ def decode_runs(
     encoding: str,
     marks: list[tuple[int, int]] | None = None,
     refs: list[tuple[int, int]] | None = None,
+    anchors: list[tuple[int, int]] | None = None,
 ) -> tuple[list[tuple[str, int | None]], int | None]:
     """Split one line into (text, font) runs. Returns the runs and the font at the end of the line.
 
@@ -650,6 +753,9 @@ def decode_runs(
     When ``refs`` is given, other three-byte anchors ``1c <k> <b1> <b2> 1c`` are
     recorded there as (position, (b1 & 0x0f) << 8 | b2): in FM 8 and later that
     number is a marker's ID (see conditional_markers).
+    When ``anchors`` is given, every anchor ``1c <k> <b1> <b2> 1c`` (k 1 to 4) is
+    recorded there as (position, (b1 & 0x0f) << 8 | b2), its index in the anchor
+    table (see anchor_table).
     """
     runs: list[tuple[str, int | None]] = []
     buf = bytearray()
@@ -670,6 +776,9 @@ def decode_runs(
             end = next((e for e in (i + 4, i + 3) if e < len(raw) and raw[e] == b), None)
             if end is not None:
                 payload = raw[i + 1 : end]
+                if b == 0x1C and anchors is not None and len(payload) == 3 and 1 <= payload[0] <= 4:
+                    flush()
+                    anchors.append((sum(len(t) for t, _ in runs), (payload[1] & 0x0F) << 8 | payload[2]))
                 if b == 0x1B and len(payload) == 3 and 1 <= payload[0] <= 4 and payload[1] & 0x0F <= 3:
                     # 1b <code> XX 1b: font XX. The two code bytes differ from file to
                     # file (02 70 in most FM 10 files, 03 e0, 01 90, 04 80...), but a
@@ -693,7 +802,13 @@ def decode_runs(
         if b in _DROP:
             i += 1
             continue
-        if b in _MAP:
+        if b == SOFT_HYPHEN and any(c >= 0x20 for c in raw[i + 1 :]):
+            flush()  # U+00AD has no FrameRoman code, so it goes in as text
+            if runs and runs[-1][1] == font:
+                runs[-1] = (runs[-1][0] + "\u00ad", font)
+            else:
+                runs.append(("\u00ad", font))
+        elif b in _MAP:
             buf += _MAP[b].encode(encoding, "replace")
         elif b >= 0x20:
             buf.append(b)
@@ -708,7 +823,9 @@ class RawParagraph:
     runs: list[tuple[str, int | None]] = field(default_factory=list)
     marks: list[tuple[int, int]] = field(default_factory=list)  # (position in text, anchor number)
     refs: list[tuple[int, int]] = field(default_factory=list)  # (position in text, marker ID), other anchors
+    anchors: list[tuple[int, int]] = field(default_factory=list)  # (position in text, anchor ID), every anchor
     hidden: bool = False  # hidden conditional text (from the HIDDEN flow)
+    run_in: bool = False  # starts on the line of the paragraph before it, a run-in head (line flag 0x80)
     # Hidden conditional text that belongs inside this paragraph: (position in text, paragraphs).
     inserts: list[tuple[int, list["RawParagraph"]]] = field(default_factory=list)
     # Footnotes referenced in this paragraph: (position in text, the footnote's paragraphs).
@@ -747,14 +864,16 @@ def _font_at(segs: list[Segment]) -> dict[int, int | None]:
 
 def _add_line(out: list[RawParagraph], line: Line, font: int | None, enc: str) -> RawParagraph:
     if line.starts_paragraph or not out:
-        out.append(RawParagraph(line.para))
+        out.append(RawParagraph(line.para, run_in=bool(line.starts_paragraph and line.flags & RUN_IN)))
     marks: list[tuple[int, int]] = []
     refs: list[tuple[int, int]] = []
-    runs, _ = decode_runs(line.raw, font, enc, marks, refs)
+    anchors: list[tuple[int, int]] = []
+    runs, _ = decode_runs(line.raw, font, enc, marks, refs, anchors)
     para = out[-1]
     base = len(para.text)
     para.marks += [(base + pos, n) for pos, n in marks]
     para.refs += [(base + pos, n) for pos, n in refs]
+    para.anchors += [(base + pos, n) for pos, n in anchors]
     for text, f in runs:
         if para.runs and para.runs[-1][1] == f:
             para.runs[-1] = (para.runs[-1][0] + text, f)
@@ -885,6 +1004,7 @@ class RowCell:
     col: int
     colspan: int
     hidden: bool  # covered by a neighbouring cell that spans rows or columns
+    rowspan: int = 1
 
 
 @dataclass
@@ -912,7 +1032,8 @@ def table_rows(data: bytes) -> list[RowRecord]:
             if not e:
                 break
             rows.add(read_int(e.group(2), 0)[0])
-            cells.append(RowCell(read_int(e.group(1), 0)[0], e.group(5)[0], e.group(6)[0], bool(e.group(4)[0])))
+            cells.append(RowCell(read_int(e.group(1), 0)[0], e.group(5)[0], e.group(6)[0], bool(e.group(4)[0]),
+                                 max(1, e.group(3)[0])))
             i = e.end()
         if len(cells) != n or len(rows) != 1 or [c.col for c in cells] != list(range(n)):
             continue
@@ -961,6 +1082,7 @@ class RawCell:
     paragraphs: list[RawParagraph]
     colspan: int = 1
     hidden: bool = False
+    rowspan: int = 1
 
 
 @dataclass
@@ -1027,7 +1149,7 @@ def flow_items(data: bytes, variables: dict[str, str] | None = None) -> list[Raw
                     seg = next((cells[k] for t in chunks if (k := (t, r.row, c.col)) in cells), None)
                 for line in seg.lines if seg else ():
                     _add_line(paras, line, font_at[line.offset], enc)
-                row.append(RawCell([p for p in paras if p.text.strip()], c.colspan, c.hidden))
+                row.append(RawCell([p for p in paras if p.text.strip()], c.colspan, c.hidden, c.rowspan))
             heading = heading and r.heading
             if heading:
                 table.heading_rows += 1

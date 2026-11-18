@@ -27,7 +27,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 PARAGRAPH_KINDS = {"h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "code", "quote", "skip"}
-CHARACTER_KINDS = {"bold", "italic", "bold-italic", "code", "plain"}
+CHARACTER_KINDS = {"bold", "italic", "bold-italic", "code", "sup", "sub", "strike", "plain"}
 
 # Defaults use tag names common in FrameMaker templates. Users extend these.
 DEFAULT_CONFIG: dict[str, dict[str, str]] = {
@@ -58,6 +58,12 @@ DEFAULT_CONFIG: dict[str, dict[str, str]] = {
         "Code": "code",
         "Literal": "code",
         "Courier": "code",
+        "Superscript": "sup",
+        "Subscript": "sub",
+        "Strikethrough": "strike",
+        "Strike": "strike",
+        "Underline": "plain",
+        "Underlined": "plain",
     },
 }
 

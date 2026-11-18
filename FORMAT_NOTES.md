@@ -200,11 +200,11 @@ Special bytes inside text:
 | --- | --- |
 | `0a` | end of paragraph |
 | `0b` | end of cell / end of flow |
-| `11` | probably a non-breaking (hard) space; runs of them indent code lines |
+| `11` | hard space (MIF `HardSpace`, k09); written as U+00A0. Runs of them indent code lines |
 | `08` | tab (set P: MIF `Tab`; FM 7.2 and FM 10 alike) |
 | `09` | forced line break (MIF `HardReturn`, set L and P k09); written as a Markdown hard break. It was read as a tab before. |
 | `04` | discretionary hyphen (MIF `DiscHyphen`, k09); dropped |
-| `06` | hyphen where FrameMaker broke a word at a line end (1,140 such lines in the samples, all at the line end); dropped. MIF `SoftHyphen` in mid-line (k09) is stored the same way and the PDF shows a hyphen there, so it comes out missing |
+| `06` | hyphen where FrameMaker broke a word at a line end (1,140 such lines in the samples, all at the line end); dropped there. MIF `SoftHyphen` in mid-line (k09) is stored the same way; with text after it in the line it is written as U+00AD |
 | `0d` | probably a soft hyphen or optional break; dropped |
 | `1b <kind> <1–2 bytes> 1b` | inline escape (5 or 4 bytes in all) |
 | `1c <kind> <1–2 bytes> 1c` | inline anchor or object reference |
@@ -458,8 +458,8 @@ is anchored, is not decoded, so the Markdown only notes how many were saved.
 
 A title page in set B imports a shared file by path. Its main flow holds
 all 20 long paragraphs of that file, in order, so plain conversion already
-flattens the inset from the stored copy. The inset's own record isn't
-decoded, so a stale copy can't be refreshed from the source file yet.
+flattens the inset from the stored copy. See "Text inset records" for
+the record and `--refresh-insets`.
 
 ## Paragraph and character formats
 
@@ -543,6 +543,12 @@ decoded, so a stale copy can't be refreshed from the source file yet.
   reliably where the heading font is unique, but cannot tell body text
   from list items that share a font. `fm2md tags` shows each guess and the
   other candidates.
+- **Superscript and subscript (set L k02, FM 7.2):** after a font
+  record's lead come `00 00 <position> <underline> 01 00`: position 01 is
+  superscript (k02's "india" override; 02 for subscript is a hypothesis,
+  since no sample has one),
+  and the underline override has 01 in the next byte. FM 10 records (k02
+  saved in FM 10) hold the same two bytes in the same place.
 - **Font records (FM 7 and 8, set D):** after the character catalog comes
   one record per font in use, starting
   `00 01 <family> <n> (81 00 | 00) 06 <weight> <angle>`. Weight 06 is
@@ -664,6 +670,64 @@ Cross-reference sources are stored as strings `<id>: <tag>: <text>`, which
 already contain the target paragraph's tag and text. Cross-file references
 store the target file's path (`<c>` form). The resolved text sits in the
 line (see Variables).
+
+## Anchor table and cross-references (set L k06, checked on all samples)
+
+- **Anchor table.** Right after the string `3.0a` near the start of the
+  file (two bytes later: `00 00` in FM 7, `02 00` or `00 00` in FM 10) is
+  a header `00 <3 bytes> <count> 00` and then `count` entries
+  `00 <3 bytes> <type> <n>`, type and n compact integers. Some entries
+  (variables, frames) carry two more bytes after n, which start with a
+  non-zero byte. An inline anchor `1c <k> <b1> <b2> 1c` points at entry
+  number `(b1 & 0x0f) << 8 | b2`, the header being 0. Types seen: `02`
+  marker, `03` and `04` the start and end of a cross-reference (or of a
+  text inset's stored copy), `06` footnote, `08` variable (FM 7 and 8
+  tables too), `01` anchored frame. For a cross-reference, n is its
+  number; the start and end anchors have the same n. In k06 (FM 7.2 and
+  10) entries 8 and 9 are the two cross-reference markers, 10/11 and 12/13
+  the two cross-references.
+- **Cross-reference records:** `<8 bytes> <n> <x> 00 00 02 00 <length>
+  <source text> 00`, the source text being the target marker's
+  `<id>: <tag>: <text>`; n matches the anchor table (not record order:
+  a set E chapter lists 01, 05, 07, 0f, 06, 02). The 8 bytes are zero for some
+  cross-file references. Some FM 7 files (set H) keep records
+  `<n> <x> 00 01 00` with no source text, so their targets aren't known.
+- **Target markers** (MIF `Cross-Ref`, type 9): `<anchor ID> 0a 00
+  <length> <id>: <tag>: <text> 00`, in the marker list after the anchor
+  table; the anchor ID is the inline anchor in the target paragraph.
+- **Check:** over all samples, 5,426 cross-references whose source is
+  found point at a marker in the same file and 1 at a marker in another
+  file of the folder; 10 point at nothing (stale or deleted targets).
+  Stale text is common: in a set E release-notes chapter, cross-reference
+  1's stored text is the heading's current wording while its source still
+  holds the heading's old wording, so a target is matched by the whole
+  source string, never by the text.
+- **Past the table.** Many FM 7 to 10 files use anchor numbers past the
+  table's end (a set H chapter: 52 entries, anchors up to 102), with nothing
+  found yet that describes them. The converter treats two such anchors
+  around text ending in a page number as a cross-reference with an unknown
+  target.
+
+## Text inset records (sets B and D)
+
+`00 01 <x> 04 02 <length> <path> 00`, the path in `<u><c>dir<c>file.fm`
+form, near the start of the file. In set D's 13-inset (FM 7) the stored
+copy runs from an anchor of type `03` (n 1) in the paragraph that holds
+the inset to a type `04` anchor (n 1) at the start of the next paragraph,
+so an inset is a `03`/`04` pair in different paragraphs. Set B's FM 10
+title pages have the records and a `03`/`04` pair in the anchor table,
+but neither anchor is in the text read, and the source file isn't among
+the samples. `--refresh-insets` replaces the stored copy with the source
+file's text; the inset's first paragraph joins the paragraph that holds
+the inset, as FrameMaker shows it.
+
+## Run-in heads (set L k08)
+
+The first line of the paragraph after a run-in head has line flag 0x80
+(`e0` where a normal one-line paragraph has `60`), in FM 7.2 and 10 alike.
+Over all samples, 161 paragraph-starting lines have it; the ones with
+text follow run-in heads (set O, and procedure heads in set G). The run-in punctuation is a format
+property (MIF `PgfRunInDefaultPunct`) that isn't decoded.
 
 ## FM7 (7.0H) layout
 
@@ -907,5 +971,6 @@ same (`<MakerFile 4.0K>`), but the binary layout is a different family:
    Body); trying "lands" first for FM7 fixed some files and broke more
    (XHTML tag agreement fell from 425 to 373 paragraphs), so it stays.
 10. Remaining reading-order gaps: missed segment headers, duplicates.
-11. Straddled cells are written as empty cells; nested structure in cells
-   (lists) is flattened to `<br>`-separated lines.
+11. Row straddles are read from the cell entries (`<rowspan>`, set L
+   k05), so tables with straddles are written as HTML tables; lists in
+   cells are lines joined with `<br>`, with a bullet or number.

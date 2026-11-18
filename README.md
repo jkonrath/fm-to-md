@@ -11,7 +11,7 @@ and 9 to 12 (a few paragraphs, mostly on covers, fall back to a guess from
 their font); FrameMaker 8 tags are exact in smaller files and guessed in
 files where they can't be checked; FrameMaker 14 tags are guessed. Conditional text is marked with HTML
 comments that name the condition; hidden text is kept inside a comment. Character formats (named
-ones, plus Bold, Italic and BoldItalic for manual overrides) are read
+ones, plus Bold, Italic, BoldItalic, Superscript and Subscript for manual overrides) are read
 exactly for 7; for 8 to 12 they are named `font-XX`. Some tables can't be placed yet and
 are written at the end of the file after a comment. FrameMaker 4 files
 get their text only: paragraphs in stored order, with headings guessed from
@@ -68,7 +68,22 @@ template's wins. Tag names don't change, and plain Markdown has no place
 for fonts or spacing, so these letters change nothing yet. A later version
 may write the imported formats out as a stylesheet (for example `.css`)
 next to the Markdown.
-`--images` writes embedded TIFF and PNG images to `<name>-images/`.
+`--images` writes embedded TIFF and PNG images to `<name>-images/` and
+lists links to them at the end of the Markdown file (their place in the
+text isn't decoded yet).
+
+`--tag-comments` puts `<!-- tag: Name -->` on the line before each
+paragraph whose tag isn't mapped (see Style mapping), so the tag isn't lost.
+
+`--refresh-insets` reads each text inset from its source file, the way
+FrameMaker updates an inset, instead of using the copy stored in the
+document (the default). A source that can't be read keeps the stored copy.
+
+`--show A,B` and `--hide C` build one version of conditional text, like
+FrameMaker's Show/Hide: text in a shown condition comes out as plain text,
+text in a hidden one is left out, and other conditions keep the state they
+were saved in. Both options can be repeated. Without them, conditional text
+is kept with HTML comments that name the condition.
 
 `--fern` writes a [Fern Docs](https://buildwithfern.com/learn/docs) project
 instead of plain Markdown, in a `fern/` folder inside the output folder:
@@ -103,7 +118,28 @@ modified: 2013-05-17T17:48:06.0Z
 ```
 
 For a book, `convert` writes one `.md` per chapter plus `index.md` linking
-them in order. Generated files (table of contents, index, lists) are skipped.
+them in order. Generated files (index, lists) are skipped. A generated
+table of contents is skipped too, unless it holds text before its entries
+(an introduction); then that text is kept and the entries are dropped.
+
+### How content comes out
+
+- **Cross-references** become links to their target, without the page
+  number: `see [“Installing”](#installing)`. A heading target is linked by
+  its slug (as GitHub makes it); any other paragraph gets an anchor
+  `<a id="xref-<marker id>"></a>`. Targets in other chapters of a book link
+  to that chapter's file. Where the target isn't known, the text is kept
+  without the page number and without a link.
+- **Superscript, subscript, strikethrough:** `<sup>`, `<sub>` and `~~ ~~`.
+  Underline is dropped (the text stays).
+- **Run-in heads** join the paragraph after them: `**Note.** Text...`.
+- **Tables** are pipe tables. A table with straddled cells is written as an
+  HTML table, with `colspan` and `rowspan`. A table with no heading row gets
+  an empty header row. Lists inside a cell keep a bullet (•) or their number.
+  Tables whose place in the text isn't known go at the end of the file.
+- **Footnotes** are GFM footnotes; a footnote's later paragraphs are indented.
+- **Hard spaces** are U+00A0 and soft hyphens in mid-line U+00AD.
+- **Variables** and text insets keep the text stored in the document.
 
 Or `pip install .` and run `fm2md …`.
 
@@ -119,7 +155,7 @@ ChapterTitle = "h1"
 Step = "ol"
 Example = "code"
 
-[character]          # bold, italic, bold-italic, code, plain
+[character]          # bold, italic, bold-italic, code, sup, sub, strike, plain
 Emphasis = "italic"
 Command = "code"
 ```

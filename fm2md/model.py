@@ -19,6 +19,8 @@ class Run:
     condition: str | None = None  # conditional text: the condition's name ("" when not known)
     hidden: bool = False  # conditional text whose condition is hidden
     note: int | None = None  # a footnote reference (the footnote's number); the run's text is empty
+    # A cross-reference's text: the target marker's "<id>: <tag>: <text>", or "" when the target isn't known.
+    xref: str | None = None
 
 
 @dataclass
@@ -29,6 +31,9 @@ class Paragraph:
     runs: list[Run] = field(default_factory=list)
     condition: str | None = None  # the whole paragraph is conditional text ("" when the name isn't known)
     hidden: bool = False  # ... and its condition is hidden
+    run_in: bool = False  # follows a run-in head: the paragraph before it is that head
+    # Cross-reference targets in this paragraph: each marker's "<id>: <tag>: <text>".
+    targets: list[str] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -53,6 +58,7 @@ class TableCell:
     paragraphs: list[Paragraph] = field(default_factory=list)
     colspan: int = 1
     hidden: bool = False  # covered by a neighbouring cell that spans rows or columns
+    rowspan: int = 1
 
 
 @dataclass
@@ -79,6 +85,9 @@ class Document:
     metadata: dict[str, str] = field(default_factory=dict)
     # Footnotes as (number, paragraphs), numbered in the order they are referenced.
     footnotes: list[tuple[int, list[Paragraph]]] = field(default_factory=list)
+    # Text insets: inset number -> (index of the block it starts in, index of the block it ends in).
+    # The stored copy is blocks[first] from the start anchor on, the blocks between, and blocks[last] up to the end anchor.
+    insets: dict[int, tuple[int, int]] = field(default_factory=dict)
 
     def paragraphs(self) -> list[Paragraph]:
         """Every paragraph, including those inside table cells."""
