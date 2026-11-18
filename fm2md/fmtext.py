@@ -670,12 +670,13 @@ def decode_runs(
             end = next((e for e in (i + 4, i + 3) if e < len(raw) and raw[e] == b), None)
             if end is not None:
                 payload = raw[i + 1 : end]
-                if b == 0x1B and len(payload) == 3 and 1 <= payload[0] <= 4 and payload[1] & 0x0F == 0:
+                if b == 0x1B and len(payload) == 3 and 1 <= payload[0] <= 4 and payload[1] & 0x0F <= 3:
                     # 1b <code> XX 1b: font XX. The two code bytes differ from file to
                     # file (02 70 in most FM 10 files, 03 e0, 01 90, 04 80...), but a
-                    # file uses only one.
+                    # file uses only one. The second byte's low bits carry the font's
+                    # high bits: 04 f1 01 is font 257 (set Q, c12).
                     flush()
-                    font = payload[2]
+                    font = (payload[1] & 0x0F) << 8 | payload[2]
                 elif b == 0x1B and payload[:2] in (b"\x02\x70", b"\x03\xe0"):
                     flush()  # a two-byte form: no font given
                 elif b == 0x1B and len(payload) == 3 and payload[:2] == b"\x00\x09" and payload[2] >= FM7_FONT_ESCAPE:
