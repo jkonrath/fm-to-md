@@ -33,6 +33,9 @@ class MarkdownRenderer:
         self._wanted: set[str] = set()
         self._html = False  # inside an HTML table: inline formatting as HTML tags
         self.tag_comments = False  # put <!-- tag: Name --> before paragraphs whose tag isn't mapped
+        # The site shows front matter's title as the page heading (Starlight): a first
+        # h1 with the same text is left out, keeping an anchor if something links to it.
+        self.title_in_front_matter = False
 
     # ----- hooks a flavor may override -------------------------------------
 
@@ -328,6 +331,10 @@ class MarkdownRenderer:
         self._wanted = own | (self.referenced or set())
         return self._render(doc)
 
+    def _is_page_title(self, doc: Document, block: Paragraph) -> bool:
+        title = doc.metadata.get("title")
+        return self.title_in_front_matter and bool(title) and " ".join(block.text.split()) == title
+
     def _target_prefix(self, block: Paragraph) -> str:
         names = dict.fromkeys(self._local[s] for s in block.targets if s in self._wanted and self._local.get(s, "").startswith("xref-"))
         return "".join(self.target_anchor(n) for n in names)
@@ -409,6 +416,11 @@ class MarkdownRenderer:
                     kind = "p"
             head = None
             if kind.startswith("h") and kind[1:].isdigit():
+                if kind == "h1" and not out and self._is_page_title(doc, block):
+                    names = dict.fromkeys(self._local[s] for s in block.targets if s in self._wanted and s in self._local)
+                    if names:
+                        out.append("".join(self.target_anchor(n) for n in names))
+                    continue
                 head = (len(out), block)
                 out.append(self.heading(int(kind[1:]), _one_line(text)))
             elif kind == "quote":

@@ -87,6 +87,14 @@ How a file moves through `fm2md`, and why it is split this way.
   `docs_yml`, which writes Fern's `docs.yml`, and `CONFIG_JSON` for `fern.config.json`; both go in `OUTPUT/fern/`. `cli.cmd_convert --fern` walks
   the book tree (`_book_tree`) after all files are read, building the
   navigation.
+- `fm2md/astro.py`: `Page`/`Group` sidebar entries, `page_slug` (file
+  name as Astro slugs it), `astro_config` (`astro.config.mjs`),
+  `index_md`, `package_json` and `CONTENT_CONFIG`; all go in
+  `OUTPUT/astro/`. `cli.cmd_convert --astro` renders plain Markdown into
+  `astro/src/content/docs/`, puts the page title first in each document's
+  front matter, sets `renderer.title_in_front_matter` (a first `h1` equal
+  to the title is dropped), and calls `_link_book(..., site=True)` so
+  links between chapters go to `../<slug>/#anchor`.
 - `fm2md/book.py`: binary `.book` → ordered `Component` list (path plus
   generated type, if any). Paths come from FrameMaker's `<c>`/`<u>` form
   and are resolved relative to the book's folder.

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fm2md import __version__
 from fm2md.book import read_book, resolve
-from fm2md import fern, imports
+from fm2md import astro, fern, imports
 from fm2md.config import ConfigError, load_style_map
 from fm2md.markdown import FLAVORS
 from fm2md.model import Paragraph
@@ -102,12 +102,13 @@ def _names(values: list[str] | None) -> set[str]:
     return {n.strip() for v in values or () for n in v.split(",") if n.strip()}
 
 
-def _md_name(src: Path, used: set[str], ext: str = ".md") -> str:
+def _md_name(src: Path, used: set[str], ext: str = ".md", stem: str | None = None) -> str:
     """Output file name for a chapter; book chapters from different folders may share a stem."""
-    name = src.stem + ext
+    stem = stem or src.stem
+    name = stem + ext
     n = 2
     while name in used:
-        name = f"{src.stem}-{n}{ext}"
+        name = f"{stem}-{n}{ext}"
         n += 1
     used.add(name)
     return name
@@ -154,13 +155,18 @@ def _write_one(doc, renderer, args: argparse.Namespace, dest: Path) -> None:
     log.info("wrote %s", dest)
 
 
-def _link_book(renderer, docs: list[tuple[object, Path]]) -> None:
-    """Point cross-references at their targets in the other files being converted."""
+def _link_book(renderer, docs: list[tuple[object, Path]], site: bool = False) -> None:
+    """Point cross-references at their targets in the other files being converted.
+
+    With ``site`` (Astro), links go to the target's page URL (``../slug/``),
+    since the site serves each page at its slug, not at its file name.
+    """
     external: dict[str, str] = {}
     referenced: set[str] = set()
     for doc, dest in docs:
+        page = f"../{dest.stem}/" if site else dest.name
         for src, name in renderer.anchors(doc).items():
-            external.setdefault(src, f"{dest.name}#{name}")
+            external.setdefault(src, f"{page}#{name}")
         referenced |= {r.xref for p in doc.paragraphs() for r in p.runs if r.xref}
     renderer.external = external
     renderer.referenced = referenced
@@ -175,8 +181,12 @@ def cmd_convert(args: argparse.Namespace) -> int:
     if args.fern and args.flavor not in ("plain", "mdx"):
         log.error("--fern writes MDX; it can't be combined with --flavor %s", args.flavor)
         return USAGE
+    if args.astro and (args.fern or args.flavor != "plain"):
+        log.error("--astro writes plain Markdown; it can't be combined with %s", "--fern" if args.fern else f"--flavor {args.flavor}")
+        return USAGE
     renderer = FLAVORS["mdx" if args.fern else args.flavor](styles)
     renderer.tag_comments = args.tag_comments
+    renderer.title_in_front_matter = args.astro
     try:
         variables = imports.run(args.imports or []).variables
     except (NotFrameMakerError, OSError) as e:
@@ -190,6 +200,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
     used: set[str] = set()
     ext = ".mdx" if args.fern else ".md"
     dest_dir = out_dir / fern.FERN_DIR / fern.PAGES_DIR if args.fern else out_dir
+    if args.astro:
+        dest_dir = out_dir / astro.ASTRO_DIR / astro.DOCS_DIR
+        used.add(astro.INDEX)  # the site's home page
 
     # Read every file first, so cross-references can point into the other chapters.
     done: dict[Path, tuple] = {}
@@ -202,8 +215,15 @@ def cmd_convert(args: argparse.Namespace) -> int:
         if src in _TOC_FILES and not _drop_toc_entries(doc):
             log.debug("skipping generated TOC %s: it holds only TOC entries", src)
             continue
-        done[src] = (doc, dest_dir / _md_name(src, used, ext))
-    _link_book(renderer, list(done.values()))
+        if args.astro:
+            # Starlight needs a title; file names are made URL slugs so links can name the page.
+            title = fern.page_title(doc, styles, src.stem)
+            doc.metadata = {"title": title} | {k: v for k, v in doc.metadata.items() if k != "title"}
+            name = _md_name(src, used, ext, astro.page_slug(src.stem))
+        else:
+            name = _md_name(src, used, ext)
+        done[src] = (doc, dest_dir / name)
+    _link_book(renderer, list(done.values()), site=args.astro)
     for doc, dest in done.values():
         _write_one(doc, renderer, args, dest)
 
@@ -229,6 +249,36 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 nav = [fern.Section(src_path.stem, nav)]
             for name, text in (("docs.yml", fern.docs_yml(src_path.stem, nav)), ("fern.config.json", fern.CONFIG_JSON)):
                 dest = fern_dir / name
+                dest.write_text(text, encoding="utf-8")
+                log.info("wrote %s", dest)
+        return status
+
+    if args.astro:
+        site_dir = out_dir / astro.ASTRO_DIR
+
+        def walk_astro(items: list) -> list:
+            nav: list = []
+            for item in items:
+                if isinstance(item, tuple):
+                    nav.append(astro.Group(item[0].stem, walk_astro(item[1])))
+                elif item in done:
+                    doc, dest = done[item]
+                    nav.append(astro.Page(doc.metadata["title"], dest.stem))
+            return nav
+
+        nav = walk_astro(tree)
+        if nav:
+            if is_book:
+                nav = [astro.Group(src_path.stem, nav)]
+            files = (
+                ("astro.config.mjs", astro.astro_config(src_path.stem, nav)),
+                ("package.json", astro.package_json(astro.page_slug(src_path.stem))),
+                ("src/content.config.ts", astro.CONTENT_CONFIG),
+                (f"{astro.DOCS_DIR}/{astro.INDEX}", astro.index_md(src_path.stem, nav)),
+            )
+            for name, text in files:
+                dest = site_dir / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(text, encoding="utf-8")
                 log.info("wrote %s", dest)
         return status
@@ -354,6 +404,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--fern",
         action="store_true",
         help="write a Fern Docs project in OUTPUT/fern/: pages/*.mdx, a docs.yml whose navigation follows the book, and fern.config.json",
+    )
+    c.add_argument(
+        "--astro",
+        action="store_true",
+        help="write an Astro Starlight site in OUTPUT/astro/: src/content/docs/*.md, an astro.config.mjs whose sidebar "
+        "follows the book, src/content.config.ts and package.json",
     )
     c.set_defaults(func=cmd_convert)
 

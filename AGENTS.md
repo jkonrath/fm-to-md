@@ -18,7 +18,9 @@ change the output so far. `--images` saves embedded images and lists links
 to them at the end of the file. `--tag-comments`, `--refresh-insets` and
 `--show`/`--hide` (build one version of conditional text) are opt-in. `--fern`
 writes a Fern Docs project (`.mdx` pages and a `docs.yml` navigation that
-follows the book; `fm2md/fern.py`).
+follows the book; `fm2md/fern.py`). `--astro` writes an Astro Starlight
+site (`.md` pages in `src/content/docs` and an `astro.config.mjs` sidebar
+that follows the book; `fm2md/astro.py`).
 Each Markdown file starts with YAML front matter from File Info and the
 document dates (`fm2md/metadata.py`; `--no-metadata` turns it off).
 FM 14 (FrameMaker 2017) text and tables are read; its paragraph tags are
@@ -51,7 +53,8 @@ A converter from Adobe FrameMaker documents (`fm`) to Markdown (`md`).
 - **Output flavor:** plain Markdown, one `.md` per `.fm`. For a book, also a
   simple index linking the chapters in order. Keep the
   renderer easy to extend with other flavors. Second flavor: MDX
-  (`--flavor mdx`), used by `--fern` for Fern Docs projects.
+  (`--flavor mdx`), used by `--fern` for Fern Docs projects. `--astro`
+  wraps plain Markdown in an Astro Starlight site.
 - **Proof-of-concept scope:** body text in order, paragraph tags, character
   tags (bold, italic, code-like), headings. Tables, anchored frames and
   images, footnotes, conditional text and markers are out of scope: skip
@@ -127,7 +130,8 @@ supplying the tag → Markdown mapping. Details and rationale:
   `anchors(doc)` gives each target's anchor, and `external` maps a
   target's source text to `file.md#anchor`. A
   book listed inside a book is expanded in place (`cli._book_tree`; flat
-  for `index.md`, a nested section for `--fern`).
+  for `index.md`, a nested section for `--fern`, a nested sidebar group
+  for `--astro`).
 - **Fern output:** `convert --fern` renders with `MdxRenderer` (the `mdx`
   flavor: JSX comments `{/* */}` instead of HTML comments, braces escaped,
   `<br />`, `import`/`export` at a paragraph start neutralised) into
@@ -137,6 +141,17 @@ supplying the tag → Markdown mapping. Details and rationale:
   `fern/fern.config.json` (fixed placeholder text Jon gave). No
   `index.md`. Any new raw HTML or comment in the renderer needs an MDX
   form in `MdxRenderer` too.
+- **Astro output:** `convert --astro` renders plain Markdown into
+  `OUTPUT/astro/src/content/docs/<slug>.md` (`astro.page_slug`: the stem as
+  Astro slugs it, leading `_` removed because Astro's loader skips those
+  files; `index.md` is reserved for the home page). The page title (same
+  rule as Fern's) goes first in the front matter, and
+  `renderer.title_in_front_matter` drops a first `h1` with that text
+  (keeping an `<a id>` if it is linked). Links between chapters are
+  `../<slug>/#anchor` (`cli._link_book(site=True)`). `fm2md/astro.py`
+  writes `astro.config.mjs` (Starlight `sidebar`: one group per book,
+  pages by `slug`), `src/content.config.ts`, `package.json` (Astro
+  ^7.4.12, Starlight ^0.43.1, sharp) and the home page `index.md`.
   `info` on a book lists its components.
 - **Cross-references:** `fmtext.anchor_table` (anchor ID to type and n),
   `xref_sources` (n to the target's `<id>: <tag>: <text>`) and
@@ -218,6 +233,19 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-18 (--astro, Astro Starlight output):** Jon asked for an
+  option that turns a book into an Astro Starlight site. `--astro` writes
+  `astro/src/content/docs/*.md` (plain Markdown, `title` first in the front
+  matter, file names made URL slugs), `astro.config.mjs` whose Starlight
+  sidebar follows the book (nested books become nested groups), a home
+  page listing the chapters, `src/content.config.ts` and `package.json`.
+  A first `h1` equal to the title is dropped, since Starlight prints the
+  title as the heading. Cross-chapter links point at page URLs. Checked by
+  building every sample book with `--astro --images` using Astro 7.4.12
+  and Starlight 0.43.1 (38 sites build; 4,166 links in page content, 5
+  broken, all to one target the converter already doesn't anchor; TIFF
+  images don't render, see TODO.md). Tests in `tests/test_astro.py`.
 
 - **2026-11-18 (16 output decisions):** Jon approved 16 recommendations on
   how content should come out. Done: cross-references become links
