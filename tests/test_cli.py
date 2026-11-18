@@ -61,7 +61,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(main(args), OK)
         text = (out / "a.md").read_text()
         self.assertTrue(text.startswith("Use 2.5.\n"))
-        self.assertIn("1 embedded image saved in a-images/", text)
+        self.assertIn("![Image 1](a-images/image-1.png)", text)
         self.assertEqual((out / "a-images" / "image-1.png").read_bytes(), b"\x89PNGdata")
 
     def test_convert_writes_front_matter_unless_told_not_to(self):

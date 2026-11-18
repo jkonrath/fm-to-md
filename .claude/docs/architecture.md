@@ -61,7 +61,10 @@ How a file moves through `fm2md`, and why it is split this way.
   paragraph tag and `Run`s with optional character tags, a `Table` of
   `TableCell`s, or a `Placeholder` for notes and out-of-scope objects), plus
   `footnotes` (number and paragraphs; a `Run` with `note` set marks the
-  reference). Tag names are
+  reference), and `insets` (with `--refresh-insets`). A `Run` with `xref`
+  set is a cross-reference's text; `Paragraph.targets` lists the
+  cross-reference targets in it, and `Paragraph.run_in` marks the paragraph
+  after a run-in head. Tag names are
   kept raw; mapping happens at render time so `fm2md tags` can list them.
 - `fm2md/config.py`: `StyleMap`, built from `DEFAULT_CONFIG` with an optional
   JSON/TOML file merged over it. Unknown tags fall back to `p`/`plain` and are
@@ -69,7 +72,12 @@ How a file moves through `fm2md`, and why it is split this way.
 - `fm2md/markdown.py`: `MarkdownRenderer` (plain Markdown; conditional text as
   HTML comments through the `condition_*` hooks). Flavors subclass it
   and override hooks (`escape`, `inline`, `heading`, `code_block`, `front_matter`,
-  `placeholder`, `line_break`, `footnote_ref`, `footnote`); register them in `FLAVORS` so `--flavor` picks them up.
+  `placeholder`, `comment`, `line_break`, `footnote_ref`, `footnote`, `link`,
+  `target_anchor`, `run_in_head`, `images_section`, `html_table`); register them in `FLAVORS` so `--flavor` picks them up.
+  Inside `html_table`, `_html` is set and `escape`, `inline` and `link`
+  write HTML instead of Markdown. `anchors(doc)` names each
+  cross-reference target's anchor; `external` and `referenced` are set by
+  `convert` for links between a book's chapters.
   Consecutive code paragraphs become one fenced block; consecutive list
   paragraphs of the same kind become one list.
 - `fm2md/markdown.py` also has `MdxRenderer` (flavor `mdx`), which keeps
@@ -77,14 +85,17 @@ How a file moves through `fm2md`, and why it is split this way.
   self-closes `<br />` so the output compiles as MDX.
 - `fm2md/fern.py`: `Page`/`Section` navigation entries, `page_title`, and
   `docs_yml`, which writes Fern's `docs.yml`, and `CONFIG_JSON` for `fern.config.json`; both go in `OUTPUT/fern/`. `cli.cmd_convert --fern` walks
-  the book tree (`_book_tree`), converting into `pages/` and building the
-  navigation as it goes.
+  the book tree (`_book_tree`) after all files are read, building the
+  navigation.
 - `fm2md/book.py`: binary `.book` → ordered `Component` list (path plus
   generated type, if any). Paths come from FrameMaker's `<c>`/`<u>` form
   and are resolved relative to the book's folder.
 - `fm2md/cli.py`: `convert`, `tags`, `info`. `_inputs` expands a book into
-  its non-generated chapters; `convert` writes one `.md` per chapter and an
-  `index.md` in book order.
+  its non-generated chapters; `convert` reads every chapter first
+  (`_read_one`, which also applies `--show`/`--hide`), links
+  cross-references across them (`_link_book`), then writes one `.md` per
+  chapter (`_write_one`) and an `index.md` in book order. A generated TOC
+  is kept only for text before its entries (`_drop_toc_entries`).
 - `tools/fmexplore.py`: research helpers for Phase 1 (hex dump, strings, diff,
   find, common strings, text lines). Not part of the shipped tool.
 - `tools/fmflow.py`: research views over `fmtext` (paragraphs with guessed

@@ -277,6 +277,7 @@ class FontRecord:
     bold: bool
     italic: bool
     condition: int = 0  # condition number of conditional text set in this font; 0 for none
+    position: int = 0  # 1 superscript, 2 subscript (the byte after the lead's two zeros)
 
 
 def _font_name(data: bytes, i: int, end: int) -> str | None:
@@ -293,6 +294,16 @@ def _font_name(data: bytes, i: int, end: int) -> str | None:
 def _condition_byte(data: bytes, i: int) -> int:
     """The condition number in a font record whose lead ends at ``i`` (0 for none)."""
     return data[i + 6] if data[i : i + 6] == b"\x00\x00\x00\x00\x01\x00" and i + 6 < len(data) else 0
+
+
+def _position_byte(data: bytes, i: int) -> int:
+    """Superscript (1) or subscript (2) in a font record whose lead ends at ``i``; 0 for normal.
+
+    After the lead come ``00 00 <position> <underline> 01 00`` (set L k02:
+    superscript 01, underline 01 in the next byte)."""
+    if data[i : i + 2] != b"\x00\x00" or i + 6 > len(data) or data[i + 4] != 0x01:
+        return 0
+    return data[i + 2] if data[i + 2] in (1, 2) else 0
 
 
 def _chains(matches: list[re.Match[bytes]]) -> list[list[re.Match[bytes]]]:
@@ -347,6 +358,7 @@ def font_records(data: bytes) -> dict[int, FontRecord]:
             weight > _REGULAR_WEIGHT + 1,
             angle != _REGULAR_ANGLE,
             _condition_byte(data, m.end()),
+            _position_byte(data, m.end()),
         )
     return out
 
@@ -445,7 +457,8 @@ def character_tag(font: FontRecord | None, base: FontRecord | None) -> str | Non
     """Character tag for text in ``font`` inside a paragraph whose own font is ``base``.
 
     A named character format gives its name. An unnamed font is a manual
-    override, named after what it changes: Bold, Italic or BoldItalic.
+    override, named after what it changes: Bold, Italic, BoldItalic,
+    Superscript or Subscript (or a combination, such as BoldSuperscript).
     """
     if font is None:
         return None
@@ -453,4 +466,5 @@ def character_tag(font: FontRecord | None, base: FontRecord | None) -> str | Non
         return font.name
     bold = font.bold and not (base and base.bold)
     italic = font.italic and not (base and base.italic)
-    return ("Bold" if bold else "") + ("Italic" if italic else "") or None
+    position = {1: "Superscript", 2: "Subscript"}.get(font.position, "") if not (base and base.position) else ""
+    return ("Bold" if bold else "") + ("Italic" if italic else "") + position or None
