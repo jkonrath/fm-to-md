@@ -29,8 +29,10 @@ Conditional text is kept as HTML comments naming the condition (hidden text
 commented out, put back in place for FM8; FM7 hidden-flow text goes at the end).
 FM4 text is read by a separate reader (`fm2md/fm4.py`), with headings guessed
 from text size.
-Character formats are exact for FM7; FM 8 to 12 runs are still named
-`font-XX`. Anchored frames are skipped and
+Character formats are exact for FM7, and for FM 9+ files whose font list
+parses completely (the FM 10 test files; not real documents yet, see
+FORMAT_NOTES "Next steps" 6); other FM 8 to 12 runs are named `font-XX`.
+FM 10 conditions are named from condition sets (`catalog.condition_sets`). Anchored frames are skipped and
 images are not placed in the text. See FORMAT_NOTES.md. The plan, constraints and phases
 come from Jon's handoff doc ("FrameMaker to Markdown Converter: Handoff").
 
@@ -86,7 +88,8 @@ supplying the tag → Markdown mapping. Details and rationale:
   table (paragraph ID to format slot), numbers the format records, and
   reads the font records; `reader.py` uses the exact tag and names
   character runs after their font record (format name, or Bold, Italic,
-  BoldItalic). Where that fails (FM 9+, or a format whose ID is unknown),
+  BoldItalic); FM 9+ font records are read by `font_records9` when the
+  list parses to its end. Where that fails (or a format whose ID is unknown),
   `TagGuesser` matches the paragraph's main font against the formats'
   default fonts; with no match the tag is `font-XX`, and FM 9+ character
   runs are `font-XX`. `Document.tag_notes` records guesses, and
