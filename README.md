@@ -33,6 +33,7 @@ python3 -m fm2md convert manual.book -o out/ --importFormats vars.fm    # import
 python3 -m fm2md convert manual.book -o out/ --importFormats=v=vars.fm  # variables only (same as --variables vars.fm)
 python3 -m fm2md convert chapter1.fm -o out/ --images             # also save embedded images
 python3 -m fm2md convert manual.book -o out/ --fern               # a Fern Docs project in out/fern/
+python3 -m fm2md convert manual.book -o out/ --astro              # an Astro Starlight site in out/astro/
 ```
 
 `--importFormats [LETTERS=]FILE.fm` imports definitions from another
@@ -101,6 +102,27 @@ reference so MDX doesn't read it as code. `index.md` is not written. Before publ
 organization in `fern.config.json` and uncomment the `instances:` entry at
 the top of `docs.yml`, with your docs URL.
 `--flavor mdx` gives the same MDX pages without the Fern project around them.
+
+`--astro` writes an [Astro Starlight](https://starlight.astro.build/) site
+in an `astro/` folder inside the output folder:
+
+- each chapter becomes `astro/src/content/docs/<slug>.md`, plain Markdown.
+  The file name is the chapter's file name as a URL slug (lower case,
+  punctuation dropped, spaces to hyphens, no leading `_`, which Astro would
+  skip), so the page is served at `/<slug>/`;
+- `astro/astro.config.mjs` sets up Starlight with the book's name as the
+  site title and a `sidebar` in book order: the book is one group, and a
+  book inside the book becomes a nested group;
+- `astro/src/content/docs/index.md` is the home page, listing the chapters;
+- `astro/src/content.config.ts` and `astro/package.json` complete the
+  project, so `cd out/astro && npm install && npm run build` (or
+  `npm run dev`) builds it.
+
+Each page's front matter starts with `title` (Starlight requires one),
+chosen as for `--fern`. Starlight shows the title as the page heading, so a
+first `h1` with the same text is left out of the body. Cross-references
+between chapters link to page URLs (`../<slug>/#anchor`). `--astro` can't
+be combined with `--fern` or `--flavor mdx`.
 
 Each Markdown file starts with YAML front matter from the document's
 properties: `title`, `author`, `subject`, `keywords` and `copyright` from
