@@ -4,9 +4,10 @@ What the converter doesn't do yet, and what it passes into the Markdown
 without converting. Keep this file current: when you fix an item, remove
 it (or narrow it); when you find a new gap, add it. See AGENTS.md.
 
-Sample names in "Seen in" (sets A to P, k01 to k11) refer to Jon's sample
+Sample names in "Seen in" (sets A to Q, k01 to k11, c00 to c17) refer to Jon's sample
 list, which is kept outside the repo. k01 to k11 are the test files Jon
-saved in FM 7.2 (set L) and FM 10 (set P).
+saved in FM 7.2 (set L) and FM 10 (set P); c00 to c17 are the generated
+FM 10 character format and condition tests (set Q).
 
 ## What doesn't work yet
 
@@ -23,8 +24,8 @@ Content that is dropped, misplaced or guessed.
 | Autonumbers | all | Prefixes such as "Chapter 1", "Step 3", "Figure 2:" or "Table 1:" aren't in the stored text, so they're lost. Ordered lists are renumbered by Markdown. | sets I, N |
 | Run-in heads | all | Joined to the paragraph after them as `**Head.**`, found by line flag 0x80. The format's run-in punctuation isn't decoded, so a head without its own punctuation gets a period. | k08 |
 | Cross-reference targets | 7 to 10 | Some files use anchor numbers past the end of their anchor table, and some FM 7 cross-references have no source record (set H), so the target isn't known: the text is kept without its page number and without a link. A target in a file outside the book being converted isn't linked either. | sets E, H |
-| Strikethrough and other overrides | all | Superscript and subscript overrides are read from FM 7 font records; strikethrough is only known from a character format's name (Strikethrough, Strike). FM 8+ overrides wait on the font numbering. | k02 |
-| Character format names | 8 and later | Runs are named `font-XX` by font index, not by format name. FM 10's font records are found and their order mostly worked out (FORMAT_NOTES "Next steps" 6), but which indexes are left out of the list can't be told yet. | sets A, B, E, N, k02 (10) |
+| Strikethrough and other overrides | all | Superscript and subscript overrides are read from FM 7 and FM 9+ font records (FM 9+ only where the font list parses); strikethrough is only known from a character format's name (Strikethrough, Strike). FM 8 overrides wait on the font numbering. | k02 |
+| Character format names | 8, real 9+ documents | FM 8: runs are named `font-XX`. FM 9+: the numbering is solved (set Q) and names are right in the test files, but records in real documents have fields the reader doesn't parse yet, so their runs keep `font-XX` (FORMAT_NOTES "Next steps" 6). | sets A, B, E, J, N |
 | Italics in set F | 7 | Some italic runs come out plain: their font indexes are past the end of the font list the reader finds. | set F |
 | Paragraph tags | 8 (large files) | Guessed from fonts in files with more than 128 formats. | set G |
 | Paragraph tags | 9 to 12 | About 2% of paragraphs, mostly on covers, keep a font guess. | sets A, B, E |
@@ -33,7 +34,8 @@ Content that is dropped, misplaced or guessed.
 | Reference pages in the output | 7 to 14 | Index and TOC set-up flows from the reference pages can appear after the main text. | set N, 25 older samples |
 | Generated TOC with authored text | all | Text before the first TOC entry is kept; text after the entries is dropped with them. Entries are found by their `...TOC` tag or a tab and page number at the end, so an odd entry format can leave the TOC out entirely. | set O |
 | Conditional text, FM7 | 7 | Named correctly, but hidden text goes at the end of the file, not back in place. | k01 |
-| Conditional text, FM 9+ | 9 and later | Condition numbers aren't read. Shown conditional text isn't marked, and hidden text is marked `condition` with no name. The condition numbers are in the font records, so this waits on the font numbering. Until then `--show` and `--hide` can't name this text, so it follows its saved state. | k01 (10) |
+| Conditional text, FM 9+ | real 9+ documents | Named from condition sets (set Q) when the font list parses; in real documents it doesn't yet, so shown text isn't marked and hidden text is marked `condition` with no name. `--show` and `--hide` can't name such text, so it follows its saved state. FM 9's set table hasn't been seen. | k01, set Q |
+| Hidden text inside a character format, FM 10 | 10 | Placed after the paragraph instead of at its place in the line. | c16 (set Q) |
 | Conditional text, two conditions | 7, 8 | Text tagged with two conditions at once gets only one name. | none yet |
 | Conditional text, FM8 | 8 | Shown text is marked only when its condition can be told apart. | set M |
 | Structured (XML) documents | 8 and later | Elements aren't decoded. Element boundaries are dropped, and EDD prefixes aren't in the text. | set I |

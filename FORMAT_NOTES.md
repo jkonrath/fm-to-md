@@ -30,6 +30,7 @@ only: never paste document text or other content from a sample here.
 | N | three chapters of a medical-topic manual (FrameMaker 2017), each with its PDF | 14.0 |
 | O | FrameMaker course exercises: a book of 20 exercise files with its PDF, and a German book (environment topics, 9 documents, one PDF, a text export), a Word import with its PDF and an HTML export | 7.0H |
 | P | the same 11 test files (k01 to k11) opened in FM 10 and saved as Document 10.0, each with a PDF (the `.mif` in the set is the 7.0 input, not a 10.0 save) | 10.0 (saved by FM 10) |
+| Q | 18 generated test files (c00 to c17) built from scratch to isolate character formats and conditions (0 to 3 and 150 character formats, catalog and text order swapped, overrides, partial formats, conditions shown and hidden, two conditions on one run, conditions on character formats, 12 conditions), opened in FM 10 by a script and saved as Document 10.0 with the MIF 10.0 FrameMaker wrote back and a PDF; c04 and c14 also reopened and saved again | 10.0 (saved by FM 10.0.2) |
 | D | controlled variants: a three-paragraph base and 13 one-change copies (heading, bullet, emphasis, bold, moved, added, long, table, frame, variable, variable changed, cross-reference, text inset), a book and the inset source, each with the MIF and PDF FrameMaker saved alongside | 7.0H (saved by FM 7.2) |
 
 Set B includes the same chapter as sample A saved in 10.0, which makes
@@ -546,7 +547,8 @@ the record and `--refresh-insets`.
   record's lead come `00 00 <position> <underline> 01 00`: position 01 is
   superscript (k02's "india" override; 02 for subscript is a hypothesis,
   since no sample has one),
-  and the underline override has 01 in the next byte.
+  and the underline override has 01 in the next byte. FM 10 records (k02
+  saved in FM 10) hold the same two bytes in the same place.
 - **Font records (FM 7 and 8, set D):** after the character catalog comes
   one record per font in use, starting
   `00 01 <family> <n> (81 00 | 00) 06 <weight> <angle>`. Weight 06 is
@@ -555,24 +557,42 @@ the record and `--refresh-insets`.
   override has none. A **font index** (line header field 0x02, and the
   inline escapes) is the record's position in the list plus 3. Checked on
   set C (emphasis 12, bold 14, body 13) and set D (emphasis 8).
-- **Font records (FM 9 and later, partly decoded):** the list follows the
-  paragraph formats. It holds the same two kinds as the paragraph formats:
-  first one record per font in use (named when made for a character
-  format, unnamed for a manual override), then the character catalog, in
-  which every record is named (`Code`, `Bold`, `Superscript`, ...). The
-  lead is `00 [00|01] <family: compact integer> <n> (81 00|00) 06 <weight>
-  <angle>` and the name follows one zero byte later than in FM7. Font
-  indexes used in runs and formats go past the end of the in-use part
-  (77 in nearly every file), so the index rule is not settled yet.
+- **Font records (FM 9 and later; set Q, checked on every run of c00 to
+  c17 and k01 to k11 against the MIF 10 saves):** the list follows the
+  paragraph formats. Records are
+  `00 <family> <variant> [81] 00 06 <weight> <angle>` (family and variant
+  compact integers), then `<catalog 00|01> <three property flags>
+  <01|00> 00 <condition set> <01|00> 00 00`, a length-prefixed string
+  (`<None>` and nine more bytes in conditional fonts, else empty), the
+  length-prefixed character tag, an optional `<x> <skip>` pair, the size
+  and `00 00 00`. The list's last record has `00 06 00 01` where the size
+  would be. **Font indexes start at 1 and go up by one per record, plus
+  the skip of a record that has the pair**: FrameMaker leaves a gap for a
+  font it made and dropped while the file was open (c16: `CfBravo` applied
+  and then made conditional at once leaves index 9 unused, and the record
+  before it carries `08 01`), the same `<x> <skip>` rule as the paragraph
+  format numbering. The gaps survive reopening and saving (c04, c14). The
+  character catalog records come first (indexes 1 to n, marked by the
+  first byte after the angle), then the fonts in use, in the order they
+  were made. Text never points at a catalog record. The earlier reading
+  ("numbered from 3, some indexes left out") came from a lead pattern
+  that missed records with the property flags or a `80`-prefixed family.
+  Real documents (sets B, E, J) have records with more fields (measures
+  after the flags, colours after the size) that `catalog.font_records9`
+  doesn't parse yet; since one unread record shifts every later index,
+  the list is used only when every record parses up to the last one, and
+  otherwise runs keep `font-XX`.
 - **Character formats:** a font change is `1b <code> XX 1b` (font index
   XX), where the two code bytes differ from file to file: `02 70` in most
   FM 10 files, `03 e0`, `01 90`, `02 a0`, `04 80` and about 40 others,
-  always a first byte of 1 to 4 and a second ending in 0. Across all 513
+  always a first byte of 1 to 4 and a second ending in 0 (for fonts past
+  255 the second byte's low bits carry the high bits: `04 f1 01` is font
+  257, set Q's c12). Across all 513
   samples a file uses only one code, so any such code is read as a font
   change (before set L only three were known, so FM8 and FM 7.2 files lost
   their character runs). FM7 also uses `1b 00 09 XX 1b`
-  (font index XX - 0xc4). For FM 9 and later, until the index rule above
-  is settled, the converter names runs `font-XX`. For FM 7 and 8 the converter names a run after
+  (font index XX - 0xc4). For FM 9 and later the converter names runs
+  from the font list when it parses completely, and `font-XX` otherwise. For FM 7 and 8 the converter names a run after
   its font record: the character format name, or Bold, Italic or
   BoldItalic for an unnamed override (only what differs from the
   paragraph's own font counts).
@@ -825,8 +845,20 @@ MIF that says which words carry which condition):
   name isn't known the comment says just `condition`.
 - 118 of 499 samples (FM 7 to 10) have a HIDDEN flow; across all samples
   151 outputs change, nearly all by gaining comments.
-- Not decoded: text in two conditions at once (k01 has none), and the
-  condition numbering in FM 8.
+- Not decoded: text in two conditions at once in FM 7 and 8 (k01 has
+  none), and the condition numbering in FM 8.
+- **FM 10 (set Q).** Catalog records have one more `00` before the name
+  length, and keep file (MIF) order. A conditional font's number is not
+  a catalog position but a **condition set**: sets are numbered in the
+  order the document first used each combination (c15: CondAlpha 1,
+  CondMike 2, CondZulu 3, CondAlpha with CondZulu 4, while the catalog
+  order is CondZulu, CondAlpha, CondMike). The set table follows the
+  catalog: `00 <count> 00`, then per set four bytes (indicator style; the
+  first is 01 when shown, 00 when hidden), a length (0x10) and one byte
+  per catalog condition, 01 when the set includes it
+  (`catalog.condition_sets`). Text in several conditions gets
+  `condition="A,B"` and is hidden only when all of them are hidden.
+  Hidden text is in the HIDDEN flow as in FM 8.
 
 ## FM4 (4.0K)
 
@@ -917,25 +949,13 @@ same (`<MakerFile 4.0K>`), but the binary layout is a different family:
    (for example 26, 31, 35), so they come out plain. The list there has
    two-byte family values (`80 39`) and leads starting `00 00`, which the
    FM7 lead pattern rejects, and the catalog sits between in-use records.
-6. **Font index to font record for FM 9 and later**, so character runs
-   get names. Set P's k02 is the one-change file this needed, and it
-   shows most of the rule but not all of it. Font records there are
-   `00 <family> <variant> [81] 00 06 <weight> <angle> 00 00 <superscript>
-   <underline?> 01 00 00 01 00 00 00 <name length> <name> <size in pt>`
-   (81 on fonts that came from in-use formats, none on the reference-page
-   ones; 0x0c = 12 pt). They come after the paragraph formats in index
-   order, starting at 3, but **indexes no font uses are left out**: k01
-   and k02 have no records for 5 and 6, k06, k08 and k10 none for 5. With
-   that, k02's runs line up (18 Emphasis, 19 italic, 20 bold italic, 23
-   Courier, 24 Emphasis plus bold, 25 superscript) and k01's condition
-   fonts carry condition numbers 1 and 2 (18 ShowMe, 19 HideMe). What is
-   missing is a way to tell which indexes are left out from the file
-   alone: the paragraph formats name some indexes (3, 4, 6, 7, 8, 10, 12,
-   14, 17 in the k files) and the text names others, but indexes that
-   neither uses can still have records (k02 has 9, 11, 13, 15 and 16).
-   In the larger samples the record run the k files show isn't found
-   where expected, so nothing is changed yet. Conditions in FM 9+ wait
-   on the same numbering.
+6. **Font records in real FM 9+ documents.** Set Q settled the numbering
+   (see Font records), but records in real documents carry fields the
+   test files don't: measures after the flags (`fe fe fe fe 7f`), colour
+   or tracking bytes after the size (`00 00 ff ff ff fa e2`), flags in the
+   byte before `00 00`. The list there doesn't parse to its end, so no
+   real FM 9+ file gets names yet (0 of 173). A real chapter saved as MIF
+   10.0 next to its .fm would show which fields those are.
 7. **What an override changed.** Diff an in-use record against the
    catalog record of the same name; needs the property layout of a record.
 8. **Anchor number to object.** FM 9+ tables now use table records (see

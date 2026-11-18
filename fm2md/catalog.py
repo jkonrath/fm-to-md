@@ -24,8 +24,10 @@ of properties, so a paragraph with an override gets its own record under the
 same tag name. Paragraphs point at the second kind (99.8% of paragraphs in the
 sample books).
 
-FM 8 and later font records are not decoded yet; character runs there keep a
-font-XX name.
+FM 9 and later font records are numbered from 1 with skips (:func:`font_records9`),
+and conditional fonts there name a condition set (:func:`condition_sets`); the
+list is used only when it parses to its end. FM 8 font records are not decoded;
+character runs there keep a font-XX name.
 """
 
 from __future__ import annotations
@@ -276,7 +278,8 @@ class FontRecord:
     name: str | None  # character tag, when the text uses a named character format
     bold: bool
     italic: bool
-    condition: int = 0  # condition number of conditional text set in this font; 0 for none
+    condition: int = 0  # condition number (FM 9+: condition set) of text in this font; 0 for none
+    catalog: bool = False  # FM 9+: a character catalog record, not a font text uses
     position: int = 0  # 1 superscript, 2 subscript (the byte after the lead's two zeros)
 
 
@@ -323,7 +326,9 @@ def _text_fonts(data: bytes) -> set[int]:
 
 
 def font_records(data: bytes) -> dict[int, FontRecord]:
-    """Font index to font record (FM 7). Empty if the list isn't found.
+    """Font index to font record (FM 7, and FM 9 and later). Empty if the list isn't found.
+
+    FM 9 and later: see :func:`font_records9`. FM 8 is not decoded (empty).
 
     The list is the longest run of records less than 0x60 bytes apart. Files
     that FM 7.2 made from MIF store the character catalog records first, but
@@ -331,7 +336,10 @@ def font_records(data: bytes) -> dict[int, FontRecord]:
     catalog takes the last place among the fonts in use that no line of
     text is set in (set L).
     """
-    if major_version(data) >= 8:
+    major = major_version(data)
+    if major >= 9:
+        return font_records9(data)
+    if major == 8:
         return {}
     chains = _chains(list(_FONT_LEAD.finditer(data)))
     if not chains:
@@ -358,9 +366,95 @@ def font_records(data: bytes) -> dict[int, FontRecord]:
             weight > _REGULAR_WEIGHT + 1,
             angle != _REGULAR_ANGLE,
             _condition_byte(data, m.end()),
-            _position_byte(data, m.end()),
+            position=_position_byte(data, m.end()),
         )
     return out
+
+
+# FM 9 and later: 00 <family> <variant> [81] 00 06 <weight> <angle>, family and variant compact.
+_FONT_LEAD9 = re.compile(rb"\x00(?:[\x01-\x7f]|[\x80-\xbf].)(?:[\x00-\x7f]|[\x80-\xbf].)\x81?\x00\x06([\x00-\x0f])([\x00-\x0f])", re.S)
+_FIRST_FONT_WITHIN = 0x100  # the list starts this close after the last paragraph format
+_NEXT_FONT_WITHIN = 0x80  # records follow one another; a larger gap ends the list
+_LAST_FONT_TAIL = b"\x00\x06\x00\x01"  # where the size would be, in the list's last record
+
+
+def _font_record9(data: bytes, m: re.Match[bytes]) -> tuple[FontRecord, int] | None:
+    """The record whose lead is ``m``, and how many indexes to skip after it; None if it doesn't parse.
+
+    After the lead: <catalog?> three property flags (underline, superscript...)
+    <01|00> 00 <condition set> <01|00> 00 00, a length-prefixed string that is
+    ``<None>`` (then nine more bytes) in conditional fonts, the length-prefixed
+    character tag, an optional ``<x> <skip>`` pair, the size, and 00 00 00.
+    The list's last record ends ``00 06 00 01`` instead (skip -1).
+    """
+    i = m.end()
+    if i + 12 > len(data) or data[i + 4] > 1 or data[i + 5] != 0:
+        return None
+    r = read_int(data, i + 6)
+    if r is None:
+        return None
+    cond, j = r
+    if j + 4 > len(data) or data[j] > 1 or data[j + 1 : j + 3] != b"\x00\x00":
+        return None
+    j += 3
+    s = data[j]
+    j += 1 + s + (9 if s else 0)
+    if j >= len(data):
+        return None
+    n = data[j]
+    raw = data[j + 1 : j + 1 + n]
+    if len(raw) < n or not all(0x20 <= c < 0x7F for c in raw):
+        return None
+    j += 1 + n
+    skip = 0
+    e = _measure(data, j, 5) if j < len(data) else len(data)
+    if data[j : j + 4] == _LAST_FONT_TAIL:
+        skip = -1  # the last record: the next table follows directly
+    elif data[e : e + 3] != b"\x00\x00\x00":
+        e = _measure(data, j + 2, 5) if j + 2 < len(data) else len(data)
+        if data[e : e + 3] != b"\x00\x00\x00":
+            return None
+        skip = data[j + 1]
+    weight, angle = m.group(1)[0], m.group(2)[0]
+    name = raw.decode("ascii") if n else None
+    position = data[i + 2] if data[i + 2] in (1, 2) else 0  # as in FM 7 (k02 in FM 10: superscript 01)
+    return FontRecord(name, weight > _REGULAR_WEIGHT + 1, angle != _REGULAR_ANGLE, cond, bool(data[i]), position), skip
+
+
+def font_records9(data: bytes) -> dict[int, FontRecord]:
+    """Font index to font record (FM 9 and later); empty if the list isn't found.
+
+    The list follows the paragraph formats. Indexes start at 1 and go up by one
+    per record, plus the ``<skip>`` of a record that has the ``<x> <skip>``
+    pair: FrameMaker leaves gaps for fonts it made and dropped (for example a
+    format applied and then changed again before any text was typed), as in
+    the paragraph format numbering. The character catalog records come first
+    (marked ``catalog``); text uses the in-use records after them. Checked on
+    the generated FM 10 set Q (c00 to c17), whose MIF 10 saves give each run's
+    format, and on k01 to k11 (set P).
+    """
+    formats = paragraph_formats(data)
+    if not formats:
+        return {}
+    start = max(f.end for f in formats)
+    out: dict[int, FontRecord] = {}
+    index, prev, complete = 1, start, False
+    for m in _FONT_LEAD9.finditer(data, start):
+        if m.start() - prev > (_FIRST_FONT_WITHIN if not out else _NEXT_FONT_WITHIN):
+            break
+        rec = _font_record9(data, m)
+        if rec is None:
+            if out and m.start() - prev >= 0x20:
+                break  # a record we can't read: the numbering after it is unknown
+            continue  # before the list, or inside the previous record (its tag or trailing bytes)
+        out[index] = rec[0]
+        if rec[1] < 0:
+            complete = True
+            break
+        index += 1 + rec[1]
+        prev = m.start()
+    # Every record must parse up to the last one: one unread record would shift the rest.
+    return out if complete and len(out) >= 3 else {}
 
 
 # FM 8 font records in use: 00 <00|01> <family> <n> (81 00 | 00) 06 <weight> <angle>. Catalog
@@ -369,7 +463,7 @@ _FONT_LEAD8 = re.compile(rb"\x00[\x00\x01](?:[\x01-\x7f]|[\x80-\xbf].)[\x01-\x0f
 
 
 def font_conditions(data: bytes) -> dict[int, int]:
-    """Font index to condition number, for fonts that carry one (FM 7 and 8).
+    """Font index to condition number, for fonts that carry one (FM 7 and later).
 
     FM 8 font records are not decoded otherwise: the list is the longest run
     of records that aren't paragraph formats, numbered from 3 as in FM 7
@@ -377,10 +471,9 @@ def font_conditions(data: bytes) -> dict[int, int]:
     conditional fonts the list holds).
     """
     major = major_version(data)
-    if major < 8:
+    if major < 8 or major >= 9:
+        # FM 9 and later: the number is a condition set (see condition_sets)
         return {k: f.condition for k, f in font_records(data).items() if f.condition}
-    if major > 8:
-        return {}
     formats = {f.offset for f in paragraph_formats(data)}
     leads = [m for m in _FONT_LEAD8.finditer(data) if not any(m.start() <= o < m.start() + 8 for o in formats)]
     chains = _chains(leads)
@@ -409,21 +502,18 @@ class Condition:
     system: bool  # FrameMaker's own (track changes and the like), not one a writer made
 
 
-# <shown> <style> <color + 1> <?> <04 | 05 for FrameMaker's own> 00 <name length> <name>
-_CONDITION_RE = re.compile(rb"([\x00\x01])[\x00-\x07].[\x00-\x0f]([\x04\x05])\x00([\x01-\x3f])", re.S)
+# <shown> <style> <color + 1> <?> <04 | 05 for FrameMaker's own> 00 [00 in FM 10] <name length> <name>
+_CONDITION_RE = re.compile(rb"([\x00\x01])[\x00-\x07].[\x00-\x0f]([\x04\x05])\x00\x00?([\x01-\x3f])", re.S)
 
 
-def conditions(data: bytes) -> list[Condition]:
-    """The condition catalog in file order; empty if not found.
-
-    The catalog starts with FrameMaker's default condition, Comment. Records
-    follow one another, sometimes with two bytes between them.
-    """
+def _condition_catalog(data: bytes) -> tuple[list[Condition], int]:
+    """The condition catalog and the offset just past it; ([], -1) if not found."""
     start = data.find(b"\x00\x07Comment")
-    if start < 5:
-        return []
+    if start < 6:
+        return [], -1
     out: list[Condition] = []
-    i = start - 5
+    # FM 10 has one more 00 before each name length, so the first record starts a byte earlier.
+    i = start - 6 if data[start - 1] == 0 and data[start - 2] in (4, 5) else start - 5
     while True:
         for skip in (0, 1, 2):
             m = _CONDITION_RE.match(data, i + skip)
@@ -433,10 +523,50 @@ def conditions(data: bytes) -> list[Condition]:
                 if len(name) == n and all(0x20 <= c < 0x7F for c in name):
                     break
         else:
-            return out
+            return out, i
         tag = name.decode("ascii")
         out.append(Condition(tag, m.group(1)[0] == 1, m.group(2)[0] == 5 or tag.startswith("FM8_")))
         i = m.end() + n
+
+
+def conditions(data: bytes) -> list[Condition]:
+    """The condition catalog in file order; empty if not found.
+
+    The catalog starts with FrameMaker's default condition, Comment. Records
+    follow one another, sometimes with two bytes between them.
+    """
+    return _condition_catalog(data)[0]
+
+
+def condition_sets(data: bytes) -> list[tuple[int, ...]]:
+    """FM 10: the condition sets that conditional fonts refer to, in order (set 1 first).
+
+    A font record's condition number names a *set* of conditions, numbered in
+    the order the document first used each combination, not a catalog position.
+    The sets follow the condition catalog: ``00 <count> 00``, then per set four
+    bytes (indicator style; the first is 01 when shown), a length, and one byte
+    per catalog condition in catalog order, 01 when the set includes it. Each
+    set is returned as the catalog positions it includes. Empty when the table
+    isn't found (FM 9 and older, or a layout not seen yet).
+    """
+    conds, i = _condition_catalog(data)
+    if not conds or i < 0 or i + 3 > len(data) or data[i] != 0 or data[i + 2] != 0:
+        return []
+    count, j = data[i + 1], i + 3
+    out: list[tuple[int, ...]] = []
+    for _ in range(count):
+        if j + 5 > len(data):
+            return []
+        n = data[j + 4]
+        bits = data[j + 5 : j + 5 + n]
+        if n < len(conds) or len(bits) < n or any(b > 2 for b in bits):
+            return []
+        members = tuple(k for k in range(len(conds)) if bits[k] == 1)
+        if not members:
+            return []
+        out.append(members)
+        j += 5 + n
+    return out
 
 
 def condition_name(number: int, conds: list[Condition], major: int, hidden: bool) -> str | None:

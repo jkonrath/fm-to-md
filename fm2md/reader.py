@@ -235,6 +235,7 @@ def decode(
         anchor_table = fmtext.anchor_table(data)
         xref_sources = fmtext.xref_sources(data)
         xref_markers = fmtext.xref_markers(data)
+        sets = catalog.condition_sets(data) if major >= 9 and font_conds else []
     except fmtext.FormatError as e:
         raise NotFrameMakerError(f"{source}: {e}") from e
     doc = Document(source=source, version=version)
@@ -246,6 +247,12 @@ def decode(
             return ("", True) if hidden else (None, False)
         if major < 8 and number < len(conds):
             return conds[number].name, hidden or not conds[number].shown
+        if major >= 9:
+            if not 0 < number <= len(sets):
+                return ("", True) if hidden else (None, False)
+            members = [conds[k] for k in sets[number - 1] if k < len(conds)]
+            # Text in several conditions is hidden only when all of them are hidden.
+            return ",".join(c.name for c in members), hidden or not any(c.shown for c in members)
         name = catalog.condition_name(number, conds, major, hidden)
         if name is None and not hidden:
             return None, False  # FM 8: can't tell which condition, so don't mark shown text
@@ -272,7 +279,7 @@ def decode(
         for text, f in rp.runs:
             if f == font:
                 char = None
-            elif fonts:
+            elif fonts and (f in fonts or major < 9):
                 char = catalog.character_tag(fonts.get(f), fonts.get(font))
             else:
                 char = font_tag(f)
