@@ -190,7 +190,8 @@ supplying the tag → Markdown mapping. Details and rationale:
 
 - **Python 3.13+** (the handoff says to target the current release; 3.13 is
   what the dev environment has). `tomllib` needs 3.11+.
-- **No runtime dependencies.** Packaging is `pyproject.toml` with setuptools;
+- **No runtime dependencies.** Packaging is `pyproject.toml` with setuptools
+  (77+, for the SPDX `license = "MIT"` field);
   there is no lockfile because there is nothing to lock.
 - **Run:** `python3 -m fm2md info|tags|convert …`, or `pip install .` then
   `fm2md …`.
@@ -233,6 +234,12 @@ Detailed docs live in `.claude/docs/`. Index them here as they are added:
   how to add a Markdown flavor, error handling.
 
 ## Change log
+
+- **2026-11-29 (MIT license):** Jon chose the MIT license before making
+  the repository public. Added `LICENSE` (copyright 2026 Jon Konrath), a
+  License section in README.md, and `license = "MIT"` with
+  `license-files` in `pyproject.toml` (build requirement raised to
+  setuptools 77, the first release that reads the SPDX form).
 
 - **2026-11-18 (--astro, Astro Starlight output):** Jon asked for an
   option that turns a book into an Astro Starlight site. `--astro` writes
