@@ -8,3 +8,5 @@ dist/
 # Sample FrameMaker files and their PDFs may be proprietary; keep them local.
 samples/
 out/
+in/
+.DS_Store

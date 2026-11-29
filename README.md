@@ -2,22 +2,34 @@
 
 `fm2md` converts Adobe FrameMaker binary documents (`.fm`) and books (`.book`)
 to Markdown. It reads the binary format directly, so FrameMaker is not needed.
-It uses only the Python standard library.
+It can also export a FrameMaker book into a Fern or Astro Starlight website.
 
-**Status:** early proof of concept. `convert` writes the main text flow of
-FrameMaker 7 to 12 and 14 (2017) documents and books in reading order, with character
-formatting and tables. Paragraph tags are read exactly for FrameMaker 7
+This is an attempt at a clean-room implementation without using any Adobe documentation or IP, or any third-party tools that have already reverse-engineered FrameMaker.
+
+## Status
+
+This is an early proof of concept. 
+
+* `convert` writes the main text flow of
+FrameMaker 7 to 12 documents and books in reading order, with character
+formatting and tables. 
+* Paragraph tags are read exactly for FrameMaker 7
 and 9 to 12 (a few paragraphs, mostly on covers, fall back to a guess from
 their font); FrameMaker 8 tags are exact in smaller files and guessed in
-files where they can't be checked; FrameMaker 14 tags are guessed. Conditional text is marked with HTML
-comments that name the condition; hidden text is kept inside a comment. Character formats (named
+files where they can't be checked.
+* Conditional text is marked with HTML
+comments that name the condition; hidden text is kept inside a comment. 
+* Character formats (named
 ones, plus Bold, Italic, BoldItalic, Superscript and Subscript for manual overrides) are read
-exactly for 7; for 8 to 12 they are named `font-XX`. Some tables can't be placed yet and
-are written at the end of the file after a comment. FrameMaker 4 files
-get their text only: paragraphs in stored order, with headings guessed from
-text size. Anchored frames are
-skipped; embedded images can be saved but are not placed in the text. See
-[FORMAT_NOTES.md](FORMAT_NOTES.md).
+exactly for 7; for 8 to 12 they are named `font-XX`.
+* Some tables can't be placed yet and
+are written at the end of the file after a comment. 
+* Limited testing was done with FrameMaker 4 and 14.
+FrameMaker 4 files get their text only: paragraphs in stored order, with headings guessed from
+text size. 
+* Anchored frames are
+skipped; embedded images can be saved but are not placed in the text. 
+* See [FORMAT_NOTES.md](FORMAT_NOTES.md) and [TODO.md](TODO.md) for more details.
 
 ## Usage
 
