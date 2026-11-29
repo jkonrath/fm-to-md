@@ -204,3 +204,8 @@ SectionHead = "h2"
 ```sh
 python3 -m unittest discover -s tests -t .
 ```
+
+## License
+
+fm2md is released under the [MIT License](LICENSE). Copyright (c) 2026 Jon
+Konrath.
